@@ -1,7 +1,7 @@
 // Tijd van de dag (dag, avond, nacht) en weer (zon, bewolkt, regen), ook volgens de klok en het echte weer
 import * as THREE from 'three';
 import { store, toast, log } from './state.js';
-import { scene, renderer, sky, skyMat, hemi, sun, SUN_DIR, facadeMats, glowMat, lampHeadMat } from './world.js';
+import { scene, renderer, sky, skyMat, hemi, sun, SUN_DIR, facadeMats, glowMat, lampHeadMat, roadMats } from './world.js';
 
 export const amb = { time: store.get('ambTime', 'dag'), wx: store.get('ambWx', 'zon'), now: { t: 'dag', w: 'zon' }, real: null };
 
@@ -69,12 +69,31 @@ export function applyAmbience() {
   stars.visible = T.stars && !grey; rain.visible = wet;
   rainMat.uniforms.col.value.setHex(t === 'nacht' ? 0x6f7e92 : 0xaebdcc);
   headLight.intensity = T.head * 9;
+  // wolken
+  const U = skyMat.uniforms; U.cover.value = w === 'regen' ? .95 : w === 'bewolkt' ? .82 : t === 'nacht' ? .3 : .42;
+  U.cloud.value.setHex(t === 'nacht' ? 0x2a3348 : t === 'avond' ? 0xffd0b0 : 0xffffff); U.cshade.value.setHex(t === 'nacht' ? 0x121828 : t === 'avond' ? 0x8a6a78 : grey ? 0x8d969e : 0xb7c2cc);
+  if (grey) U.cloud.value.lerp(C2.setHex(0x9aa3ab).multiplyScalar(t === 'nacht' ? .2 : 1), .6);
+  // natte weg: glanzend met weerspiegelde lucht
+  const env = wet ? skyEnv() : null;
+  for (const m of roadMats.values()) { m.roughness = wet ? .38 : .95; m.envMap = env; m.envMapIntensity = wet ? (t === 'nacht' ? .25 : .5) : 0; m.color.setScalar(wet ? .55 : 1); m.needsUpdate = true; }
   rainSound(wet);
+}
+let envRT = null;
+function skyEnv() {
+  // equirect-kaart uit de huidige luchtkleuren, met wat wolkenvlekken
+  const U = skyMat.uniforms, c = document.createElement('canvas'); c.width = 256; c.height = 128; const x = c.getContext('2d');
+  const hx = v => '#' + v.getHexString(), g = x.createLinearGradient(0, 0, 0, 128);
+  g.addColorStop(0, hx(U.top.value)); g.addColorStop(.3, hx(U.mid.value)); g.addColorStop(.5, hx(U.hor.value)); g.addColorStop(.52, '#2a2d30'); g.addColorStop(1, '#1a1c1e');
+  x.fillStyle = g; x.fillRect(0, 0, 256, 128);
+  x.globalAlpha = .35; x.fillStyle = hx(U.cloud.value); for (let i = 0; i < 40; i++) { x.beginPath(); x.ellipse(Math.random() * 256, 20 + Math.random() * 40, 10 + Math.random() * 30, 4 + Math.random() * 8, 0, 0, 7); x.fill(); }
+  const t = new THREE.CanvasTexture(c); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace;
+  const pm = new THREE.PMREMGenerator(renderer); if (envRT) envRT.dispose(); envRT = pm.fromEquirectangular(t); pm.dispose(); t.dispose(); return envRT.texture;
 }
 // basiswaarden van de mist onthouden als een wereld ze zet
 export function rememberFog() { scene.userData.fogNear = scene.fog.near; scene.userData.fogFar = scene.fog.far; applyAmbience(); }
 
 export function updateAmbience(t, cam, riderPos, yaw) {
+  skyMat.uniforms.time.value = t;
   if (rain.visible) { rainMat.uniforms.t.value = t; rainMat.uniforms.cam.value.copy(cam.position); }
   if (headLight.intensity > 0) headLight.position.set(riderPos.x + Math.sin(yaw) * 6, riderPos.y + 1.6, riderPos.z + Math.cos(yaw) * 6);
 }

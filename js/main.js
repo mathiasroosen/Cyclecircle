@@ -10,7 +10,7 @@ import { wo, tickWorkout, updateWorkoutHUD, renderWorkouts, importZwo, startWork
 import { game, resetGame, tickGame, ghostLap, ghostGap } from './game.js';
 import { rec, startRide, sample, saveCur, finishRide, renderRides, toLatLon, ridesUI } from './rides.js';
 import { afterRide, showSummary, showLevel, renderBadges } from './summary.js';
-import { renderer, scene, cam, sun, followSun, clearWorld, buildProcWorld, buildCity, buildRider, animRider } from './world.js';
+import { renderer, scene, cam, sun, followSun, clearWorld, buildProcWorld, buildCity, buildRider, animRider, leanRider } from './world.js';
 import * as W from './world.js';
 import { buildStadium, updateStadium, stadiumDist, hasStadium, tickMatch, scoreText, match, audio } from './stayen.js';
 import { spLogin, spLogout, spHandleRedirect, spPoll, spToggle, spNext, spPrev, spPlaylists, spConnected } from './spotify.js';
@@ -30,7 +30,8 @@ const WORLDS = [
 
 let route = null, dist = 0, speed = 0, pedal = 0, camYaw = null, riding = false, elapsed = 0, rideStart = 0, climb = 0, lastY = null;
 let energy = 0, gOff = null, gOffT = 0, free = null;
-const rider = buildRider(); scene.add(rider);
+const KITS = { kanarie: [0xffd400, 0x0a3d91, 0x0a3d91], oranje: [0xff6a13, 0x0b1620, 0x111318], wit: [0xf4f4f4, 0xd7263d, 0xd7263d], zwart: [0x15181c, 0xffd400, 0xffd400], blauw: [0x0c8fd6, 0xffffff, 0xff6a13] };
+let rider = buildRider(...(KITS[store.get('kit', 'kanarie')] || KITS.kanarie)); scene.add(rider);
 // Meerijders (pace partners) met vast vermogen per kg
 const BOTS = [{ name: 'Kanarie', wkg: 2.2, c: 0xffd400, c2: 0x0a3d91 }, { name: 'Haspengouwer', wkg: 2.8, c: 0xd7263d, c2: 0xffffff }, { name: 'Borgloonse Bergkoning', wkg: 3.5, c: 0x1b1b1b, c2: 0xffd400 }];
 function nameTag(text) {
@@ -348,7 +349,7 @@ function frame(now) {
   for (const b of race.state ? race.bots : []) {
     const ba = at(route, b.dist), bb = at(route, b.dist + 4), byaw = Math.atan2(bb.x - ba.x, bb.z - ba.z), off = b.lane * 1.1;
     b.mesh.position.set(ba.x + Math.cos(byaw) * off, ba.y + (route.google ? (gOff ?? 0) : 0) + .18, ba.z - Math.sin(byaw) * off);
-    E.set(-Math.atan(gradeAt(route, b.dist)), byaw, 0, 'YXZ'); b.mesh.quaternion.setFromEuler(E);
+    E.set(-Math.atan(gradeAt(route, b.dist)), byaw, leanRider(b.mesh, byaw, b.speed, dt), 'YXZ'); b.mesh.quaternion.setFromEuler(E);
     b.mesh.userData.tag.visible = b.mesh.position.distanceTo(cam.position) > 9;
     b.ped += (riding && race.state === 'go' ? 1.5 : 0) * 6.283 * dt; animRider(b.mesh, b.ped, b.speed / .35 * dt);
   }
@@ -359,7 +360,7 @@ function frame(now) {
     if (b.dist - dist > route.len / 2) b.dist -= route.len; if (dist - b.dist > route.len / 2) b.dist += route.len;
     const ba = at(route, b.dist), bb = at(route, b.dist + 4), byaw = Math.atan2(bb.x - ba.x, bb.z - ba.z);
     b.mesh.position.set(ba.x + Math.cos(byaw) * .9, ba.y + (route.google ? (gOff ?? 0) : 0) + .18, ba.z - Math.sin(byaw) * .9);
-    E.set(-Math.atan(gradeAt(route, b.dist)), byaw, 0, 'YXZ'); b.mesh.quaternion.setFromEuler(E);
+    E.set(-Math.atan(gradeAt(route, b.dist)), byaw, leanRider(b.mesh, byaw, b.speed, dt), 'YXZ'); b.mesh.quaternion.setFromEuler(E);
     b.ped += (riding ? (82 + b.wkg * 3) / 60 : 0) * 6.283 * dt; animRider(b.mesh, b.ped, b.speed / .35 * dt);
   }
 
@@ -383,7 +384,7 @@ function frame(now) {
     if (gOff == null) showLoad('Google 3D laden…'); else if ($('load').textContent.startsWith('Google')) showLoad('');
   }
   rider.position.set(a.x, y + .18, a.z);
-  E.set(-Math.atan(g), yaw, 0, 'YXZ'); rider.quaternion.setFromEuler(E);
+  E.set(-Math.atan(g), yaw, leanRider(rider, yaw, speed, dt), 'YXZ'); rider.quaternion.setFromEuler(E);
   pedal += (live.cadence / 60) * 6.283 * dt * (riding ? 1 : 0);
   animRider(rider, pedal, speed / .35 * dt);
 
@@ -483,6 +484,7 @@ renderWorkouts();
 $('iTime').value = amb.time; $('iTime').onchange = e => setAmbience(e.target.value, null);
 $('iWx').value = amb.wx; $('iWx').onchange = e => setAmbience(null, e.target.value);
 $('iVoice').checked = store.get('voice', true); $('iVoice').onchange = e => store.set('voice', e.target.checked);
+$('iKit').value = store.get('kit', 'kanarie'); $('iKit').onchange = e => { store.set('kit', e.target.value); const n = buildRider(...KITS[e.target.value]); n.position.copy(rider.position); n.quaternion.copy(rider.quaternion); scene.remove(rider); rider = n; scene.add(rider); };
 $('iGhost').checked = store.get('ghostOn', true); $('iGhost').onchange = e => store.set('ghostOn', e.target.checked);
 $('iBots').checked = botsOn; $('iBots').onchange = e => { botsOn = e.target.checked; store.set('bots', botsOn); };
 $('iSim').checked = cfg.sim; $('iSim').onchange = e => { cfg.sim = e.target.checked; store.set('sim', cfg.sim); };
