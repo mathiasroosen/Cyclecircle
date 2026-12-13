@@ -146,7 +146,7 @@ function estPower(cad){return cad<5?0:cad*(0.6+0.25*cfg.lvl)*(0.7+0.3*cad/90)}
 /* ---------- Bluetooth ---------- */
 const S={FTMS:0x1826,CP:0x1818,CSC:0x1816,HR:0x180d};
 const C={BIKE:0x2ad2,FTMS_CP:0x2ad9,CPM:0x2a63,CSCM:0x2a5b,HRM:0x2a37};
-let bikeDev=null,hrDev=null,ftmsCtl=null,demo=false;
+let cpLog=0,bikeDev=null,hrDev=null,ftmsCtl=null,demo=false;
 
 function btCheck(){
   if(!navigator.bluetooth){toast('Bluetooth is niet beschikbaar in deze browser. Gebruik Chrome op Android, en open de app via https.',8000);log('navigator.bluetooth ontbreekt');return false}
@@ -174,6 +174,7 @@ async function connectBike(all){
     if(!used&&has(S.CP)){try{await startCP(gatt);used='Cycling Power'}catch(e){log('CP niet bruikbaar: '+e.message)}}
     if(!used&&has(S.CSC)){try{await startCSC(gatt);used='Snelheid/cadans'}catch(e){log('CSC niet bruikbaar: '+e.message)}}
     if(!used)for(const u of [S.CP,S.CSC]){try{u===S.CP?await startCP(gatt):await startCSC(gatt);used=u===S.CP?'Cycling Power':'Snelheid/cadans';break}catch(e){}}
+    if(used==='Cycling Power'&&has(S.CSC)){try{await startCSC(gatt,true);log('Cadans via CSC-service')}catch(e){log('CSC-cadans niet bruikbaar: '+e.message)}}
     if(has(S.HR)&&!hrDev){try{await startHR(gatt);log('Hartslag via fiets')}catch(e){}}
     if(!used){setPill($('sBike'),'','Fiets: geen bruikbare data');toast('Verbonden, maar de fiets stuurt geen vermogen of cadans via een standaard profiel. Open het logboek onder Verbinden en stuur me de regel met "Services".',12000);return}
     live.src=used;stopDemo();
@@ -210,14 +211,14 @@ async function startCP(gatt){
   const s=await gatt.getPrimaryService(S.CP);const ch=await s.getCharacteristic(C.CPM);
   let last=null;
   ch.addEventListener('characteristicvaluechanged',e=>{
-    const v=e.target.value;let o=0;const f=v.getUint16(o,true);o+=2;const now=performance.now();
+    const v=e.target.value;if(cpLog<5){cpLog++;log('CP data: '+[...new Uint8Array(v.buffer)].map(b=>b.toString(16).padStart(2,'0')).join(' '))}let o=0;const f=v.getUint16(o,true);o+=2;const now=performance.now();
     live.power=Math.max(0,v.getInt16(o,true));o+=2;live.powerAt=now;live.hasPower=true;
     if(f&1)o+=1;if(f&4)o+=2;if(f&16)o+=6;
     if(f&32){const rev=v.getUint16(o,true),t=v.getUint16(o+2,true);last=crank(last,rev,t,now)}
   });
   await ch.startNotifications();log('Cycling Power actief');
 }
-async function startCSC(gatt){
+async function startCSC(gatt,cadOnly){
   const s=await gatt.getPrimaryService(S.CSC);const ch=await s.getCharacteristic(C.CSCM);
   let last=null;
   ch.addEventListener('characteristicvaluechanged',e=>{
@@ -225,7 +226,7 @@ async function startCSC(gatt){
     if(f&1)o+=6;
     if(f&2){const rev=v.getUint16(o,true),t=v.getUint16(o+2,true);last=crank(last,rev,t,now)}
   });
-  await ch.startNotifications();log('Snelheid/cadans actief (vermogen wordt geschat)');
+  await ch.startNotifications();log(cadOnly?'CSC-cadans actief':'Snelheid/cadans actief (vermogen wordt geschat)');
 }
 function crank(last,rev,t,now){
   if(last){const dr=(rev-last.rev+65536)%65536,dt=((t-last.t+65536)%65536)/1024;
