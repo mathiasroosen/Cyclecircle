@@ -244,3 +244,6 @@ button:hover{background:rgba(255,255,255,.14)}button.pri:hover{background:#ff7d3
 #bPause.paused{animation:pulse 2s infinite}
 @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,106,19,.55)}70%{box-shadow:0 0 0 14px rgba(255,106,19,0)}100%{box-shadow:0 0 0 0 rgba(255,106,19,0)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.warn{display:none;margin:0;padding:10px 12px;border-radius:10px;background:rgba(255,77,90,.14);border:1px solid rgba(255,77,90,.45);color:#ffd5d9;font-size:14px}
+.warn.show{display:block}

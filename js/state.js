@@ -15,6 +15,8 @@ export function log(t) {
 let toastT;
 export function toast(msg, ms = 5000) {
   const t = $('toast');
+  // boven een open venster tonen, anders valt de melding erachter
+  const d = [...document.querySelectorAll('dialog[open]')].pop(); (d || document.body).appendChild(t);
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(toastT);

@@ -9,7 +9,12 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 let tok = store.get('spTok', null); // {access, refresh, exp}
 
 export async function spLogin() {
-  if (!cfg.spClient) { toast('Vul eerst je Spotify Client ID in.'); return; }
+  const inp = document.getElementById('iSp'); if (inp) { cfg.spClient = inp.value.trim(); localStorage.setItem('cc_spClient', JSON.stringify(cfg.spClient)); }
+  const msg = document.getElementById('spMsg');
+  const fail = t => { if (msg) { msg.textContent = t; msg.classList.add('show'); } toast(t, 7000); if (inp) inp.focus(); };
+  if (!cfg.spClient) return fail('Vul eerst je Spotify Client ID in. Die maak je gratis aan op developer.spotify.com: Dashboard, Create app, vul de Redirect URI hieronder in en kies Web API. Kopieer daarna de Client ID hierboven.');
+  if (!/^[0-9a-f]{32}$/i.test(cfg.spClient)) return fail('Deze Client ID klopt niet. Hij bestaat uit 32 tekens (cijfers en letters a tot f). Kopieer hem opnieuw uit je Spotify developer-app.');
+  if (msg) msg.classList.remove('show');
   const verifier = b64(crypto.getRandomValues(new Uint8Array(48)));
   const challenge = b64(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
   sessionStorage.setItem('sp_verifier', verifier);
