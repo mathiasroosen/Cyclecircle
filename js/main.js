@@ -10,7 +10,7 @@ import { startOrtho, updateOrtho, stopOrtho, orthoCredit } from './ortho.js';
 import { zoneColor } from './workout.js';
 import { wo, tickWorkout, updateWorkoutHUD, renderWorkouts, importZwo, startWorkout, stopWorkout, allWorkouts } from './workout.js';
 import { game, resetGame, tickGame, ghostLap, ghostGap } from './game.js';
-import { rec, startRide, sample, saveCur, finishRide, renderRides, toLatLon, ridesUI } from './rides.js';
+import { rec, startRide, sample, saveCur, finishRide, renderRides, toLatLon, ridesUI, discardRide } from './rides.js';
 import { afterRide, showSummary, showLevel, renderBadges } from './summary.js';
 import { renderer, scene, cam, sun, followSun, clearWorld, buildProcWorld, buildCity, buildRider, animRider, leanRider } from './world.js';
 import * as W from './world.js';
@@ -591,16 +591,30 @@ async function endRide(show) {
   return true;
 }
 ridesUI.open = id => { $('dlg').close(); showSummary(id); };
-$('sumClose').onclick = () => $('sumDlg').close();
+$('sumClose').onclick = () => { $('sumDlg').close(); if (homeAfterSum) { homeAfterSum = false; openHome(); } };
+let homeAfterSum = false;
 showLevel();
 
 /* ---------- bediening ---------- */
-function setRiding(on) { riding = on; const b = $('bPause'); b.textContent = on ? 'Pauze' : (elapsed > 0 ? 'Verder' : 'Start'); b.classList.toggle('paused', !on); if (on) wake(); }
+function setRiding(on) { riding = on; const b = $('bPause'); b.textContent = on ? 'Pauze' : (elapsed > 0 ? 'Verder' : 'Start'); b.classList.toggle('paused', !on); if (on) wake(); syncPause(); }
+// pauzemenu: verder, rit beëindigen (bewaren) of zonder bewaren naar het startscherm
+function syncPause() { const show = !riding && elapsed > 3 && !document.body.classList.contains('home'); $('pauseMenu').classList.toggle('show', show); if (!show) { $('pmDiscard').classList.remove('sure'); $('pmDiscard').textContent = 'Naar startscherm zonder bewaren'; } }
+function resetRide() { dist = rideStart = free ? dist : (route.start || 0); elapsed = 0; energy = 0; climb = 0; }
 let wl = null; async function wake() { try { if (!wl && navigator.wakeLock) { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => wl = null); } } catch (e) { } }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && riding) wake(); if (document.visibilityState === 'hidden') saveCur(); });
 addEventListener('pagehide', () => saveCur());
 
 $('bPause').onclick = () => setRiding(!riding);
+$('pmGo').onclick = () => setRiding(true);
+$('pmEnd').onclick = async () => {
+  $('pauseMenu').classList.remove('show'); const ok = await endRide(true);
+  resetRide(); renderRides(); setRiding(false);
+  if (ok) homeAfterSum = true; else { toast('Rit was te kort om te bewaren (minder dan 30 seconden).', 3500); openHome(); }
+};
+$('pmDiscard').onclick = async () => {
+  const b = $('pmDiscard'); if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Zeker? Tik nog eens om de rit te wissen'; return; }
+  await discardRide(); resetRide(); setRiding(false); openHome();
+};
 document.addEventListener('pointerdown', () => audio.unlock(), { once: false, passive: true });
 $('bMenu').onclick = () => $('dlg').showModal();
 $('cClose').onclick = () => $('dlg').close();

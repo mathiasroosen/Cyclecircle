@@ -33,6 +33,8 @@ export async function saveCur() {
 }
 export async function finishRide() { const r = rec.cur, ok = await saveCur(); rec.cur = null; return ok ? summarize(r) : false; }
 export const ridesUI = { open: null };
+// rit weggooien zonder bewaren (ook de tussentijds bewaarde kopie)
+export async function discardRide() { const r = rec.cur; rec.cur = null; if (r) try { await delRide(r.id); } catch (e) { } }
 export function downloadFit(r) {
   const d = new Date(r.start);
   download(toFIT(r), `cyclecircle-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.fit`);

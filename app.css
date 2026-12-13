@@ -383,3 +383,11 @@ input[type=checkbox]{accent-color:var(--acc)}
 .hw .seg{display:flex;gap:4px;margin-top:8px;background:rgba(0,0,0,.35);border-radius:10px;padding:3px}
 .hw .seg button{flex:1 1 0;min-height:36px;padding:4px 8px;border:0;border-radius:8px;background:transparent;font-size:13px;color:#e8eef2}
 .hw .seg button.on{background:var(--acc);color:#fff}
+/* pauzemenu */
+#pauseMenu{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);display:none;flex-direction:column;gap:10px;width:min(340px,86vw);padding:18px;border-radius:20px;background:var(--blk);z-index:3;box-shadow:0 12px 40px rgba(0,0,0,.45)}
+#pauseMenu.show{display:flex}
+#pauseMenu>b{font:800 26px "Barlow Condensed",sans-serif;text-align:center;margin-bottom:2px}
+#pauseMenu button{min-height:50px;font-size:16px}
+#pauseMenu .ghost{background:transparent;color:var(--dim)}
+#pauseMenu .ghost.sure{border-color:#ff4d5a;color:#ff8a8a}
+body.home #pauseMenu{display:none}
