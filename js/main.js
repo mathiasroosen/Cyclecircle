@@ -4,6 +4,7 @@ import { $, fmt, log, toast, setChip, store, live, cfg, estPower } from './state
 import { bt, connectBike, connectHR, sendGrade, demoTick, setDemoTarget } from './ble.js';
 import { ROUTES, procRoute, cityRoute, netRoute, at, gradeAt, idxAt } from './route.js';
 import { FreeRide } from './free.js';
+import { amb, setAmbience, applyAmbience, rememberFog, updateAmbience } from './weather.js';
 import { wo, tickWorkout, updateWorkoutHUD, renderWorkouts, importZwo, startWorkout } from './workout.js';
 import { game, resetGame, tickGame, ghostLap, ghostGap } from './game.js';
 import { rec, startRide, sample, saveCur, finishRide, renderRides, toLatLon } from './rides.js';
@@ -111,6 +112,7 @@ async function setWorld(id) {
   dist = rideStart = free ? 8 : (route.start || 0); speed = 0; camYaw = null; lastY = null; climb = 0; elapsed = 0; energy = 0;
   bots.forEach((b, i) => { b.dist = dist + 25 + i * 30; b.speed = 0; });
   $('street').classList.toggle('show', !!route.names);
+  rememberFog();
   resetGame(route, 'w' + id + ':' + Math.round(route.len)); ghost.visible = false;
   drawProfileBase(); drawMiniBase();
 }
@@ -308,6 +310,7 @@ function frame(now) {
     if (sd < 1500) updateStadium(t, dt, rider.position, match.excite, route.google ? googleMod.googleGround : null);
     const sc = $('score'); sc.classList.toggle('show', near > 0); if (near > 0 && now - uiT > 240) sc.textContent = scoreText();
   } else $('score').classList.remove('show');
+  updateAmbience(t, cam, rider.position, yaw);
   if (route.google) googleMod.updateGoogle(cam, renderer);
   renderer.render(scene, cam);
 
@@ -357,6 +360,8 @@ $('iFtp').value = cfg.ftp; $('iFtp').onchange = e => { const v = Math.round(+e.t
 $('iErg').checked = cfg.erg; $('iErg').onchange = e => { cfg.erg = e.target.checked; store.set('erg', cfg.erg); };
 $('iZwo').onchange = e => { importZwo([...e.target.files]); e.target.value = ''; };
 renderWorkouts();
+$('iTime').value = amb.time; $('iTime').onchange = e => setAmbience(e.target.value, null);
+$('iWx').value = amb.wx; $('iWx').onchange = e => setAmbience(null, e.target.value);
 $('iGhost').checked = store.get('ghostOn', true); $('iGhost').onchange = e => store.set('ghostOn', e.target.checked);
 $('iBots').checked = botsOn; $('iBots').onchange = e => { botsOn = e.target.checked; store.set('bots', botsOn); };
 $('iSim').checked = cfg.sim; $('iSim').onchange = e => { cfg.sim = e.target.checked; store.set('sim', cfg.sim); };
@@ -382,6 +387,7 @@ $('plClose').onclick = () => $('plDlg').close();
   if (qs.has('at')) dist = rideStart = (route.start || 0) + +qs.get('at');
   if (qs.has('demo')) $('cDemo').onclick();
   if (qs.has('wo')) startWorkout(qs.get('wo'));
+  if (qs.has('tijd') || qs.has('weer')) setAmbience(qs.get('tijd'), qs.get('weer'));
   requestAnimationFrame(frame);
   if (spConnected()) spPoll();
   if (!store.get('seen2', false) && !qs.has('nodlg')) { store.set('seen2', true); $('dlg').showModal(); }

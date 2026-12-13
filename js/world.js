@@ -18,7 +18,7 @@ scene.background = HORIZON.clone();
 export const cam = new THREE.PerspectiveCamera(58, 1, .3, 40000);
 
 // Lucht: kleurverloop met zonnegloed
-const skyMat = new THREE.ShaderMaterial({
+export const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false,
   uniforms: { top: { value: new THREE.Color(0x2f7fd0) }, mid: { value: new THREE.Color(0x8ec3ea) }, hor: { value: HORIZON }, sun: { value: new THREE.Vector3(.45, .55, .7).normalize() } },
   vertexShader: 'varying vec3 vP;void main(){vP=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
@@ -39,7 +39,7 @@ sun.shadow.mapSize.set(cfg.quality === 'hoog' ? 2048 : 1024, cfg.quality === 'ho
 Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 600 });
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = .6;
 scene.add(sun, sun.target);
-const SUN_DIR = new THREE.Vector3(.45, .55, .7).normalize();
+export const SUN_DIR = new THREE.Vector3(.45, .55, .7).normalize();
 export function followSun(p) {
   sun.position.set(p.x + SUN_DIR.x * 250, p.y + SUN_DIR.y * 250, p.z + SUN_DIR.z * 250);
   sun.target.position.set(p.x, p.y, p.z);
@@ -94,6 +94,26 @@ const facadeDraw = (brick) => (x, w, h) => {
 };
 export const brickTex = canvasTex(128, 128, facadeDraw(true));
 export const plasterTex = canvasTex(128, 128, facadeDraw(false));
+
+// verlichte ramen voor de avond: 4×4 traveeën, willekeurig aan of uit
+export const litTex = canvasTex(512, 512, (x, w, h) => {
+  x.fillStyle = '#000'; x.fillRect(0, 0, w, h); const t = w / 4;
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+    if (rnd() > .42) continue; const a = .55 + rnd() * .45, warm = rnd();
+    x.fillStyle = warm < .7 ? `rgba(255,${190 + Math.round(rnd() * 40)},${110 + Math.round(rnd() * 50)},${a})` : `rgba(200,220,255,${a * .8})`;
+    x.fillRect(i * t + t * .28, j * t + t * .2, t * .44, t * .55);
+  }
+});
+litTex.repeat.set(.25, .25);
+export const facadeMats = {
+  brick: new THREE.MeshLambertMaterial({ vertexColors: true, map: brickTex, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: litTex, emissiveIntensity: 0 }),
+  plaster: new THREE.MeshLambertMaterial({ vertexColors: true, map: plasterTex, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: litTex, emissiveIntensity: 0 }),
+};
+// gloed van straatlantaarns ('s avonds zichtbaar)
+const glowTex = canvasTex(64, 64, (x, w) => { const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,236,190,1)'); g.addColorStop(.25, 'rgba(255,200,120,.55)'); g.addColorStop(1, 'rgba(255,170,80,0)'); x.fillStyle = g; x.fillRect(0, 0, w, w); }, false);
+export const glowMat = new THREE.PointsMaterial({ map: glowTex, size: 5, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, color: 0xffffff });
+glowMat.visible = false;
+export const lampHeadMat = new THREE.MeshLambertMaterial({ color: 0x2c3238, emissive: 0xffd9a0, emissiveIntensity: 0 });
 export const roofTex = canvasTex(128, 128, (x, w, h) => {
   x.fillStyle = '#ffffff'; x.fillRect(0, 0, w, h);
   for (let y = 0; y < h; y += 10) { x.fillStyle = 'rgba(0,0,0,.22)'; x.fillRect(0, y, w, 2); for (let i = (y / 10) % 2 ? 0 : 8; i < w; i += 16) x.fillRect(i, y, 1, 10); }
@@ -167,15 +187,18 @@ function treeSet(max) {
 }
 function lamps(max) {
   const pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(.07, .1, 6, 6), new THREE.MeshLambertMaterial({ color: 0x2c3238 }), max);
-  const head = new THREE.InstancedMesh(new THREE.BoxGeometry(.35, .14, 1.1), new THREE.MeshLambertMaterial({ color: 0x2c3238 }), max);
+  const head = new THREE.InstancedMesh(new THREE.BoxGeometry(.35, .14, 1.1), lampHeadMat, max);
   pole.castShadow = head.castShadow = true; pole.count = head.count = 0;
+  const gp = new Float32Array(max * 3), glowG = new THREE.BufferGeometry(); glowG.setAttribute('position', new THREE.BufferAttribute(gp, 3)); glowG.setDrawRange(0, 0);
+  const glow = new THREE.Points(glowG, glowMat); glow.frustumCulled = false; glow.renderOrder = 3;
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(1, 1, 1), P = new THREE.Vector3(), E = new THREE.Euler();
   return {
-    meshes: [pole, head],
+    meshes: [pole, head, glow],
     add(x, y, z, yaw) {
       const k = pole.count; if (k >= max) return;
       E.set(0, yaw, 0); Q.setFromEuler(E); P.set(x, y + 3, z); M.compose(P, Q, S); pole.setMatrixAt(k, M);
       P.set(x + Math.sin(yaw) * .5, y + 6, z + Math.cos(yaw) * .5); M.compose(P, Q, S); head.setMatrixAt(k, M);
+      gp.set([P.x, P.y - .15, P.z], k * 3); glowG.setDrawRange(0, k + 1); glowG.attributes.position.needsUpdate = true;
       pole.count = head.count = k + 1;
     },
   };
@@ -337,7 +360,8 @@ export function buildCity(r) {
     const mk = (o, map) => {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(o.v, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(o.c, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(o.uv, 2)); g.setIndex(o.idx); g.computeVertexNormals();
-      const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, map, side: THREE.DoubleSide })); m.castShadow = true; m.receiveShadow = true; return m;
+      const mat = map === brickTex ? facadeMats.brick : map === plasterTex ? facadeMats.plaster : new THREE.MeshLambertMaterial({ vertexColors: true, map, side: THREE.DoubleSide });
+      const m = new THREE.Mesh(g, mat); m.castShadow = true; m.receiveShadow = true; return m;
     };
     w.userData.chunks = [];
     for (const c of chunks.values()) {
