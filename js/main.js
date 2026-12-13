@@ -7,13 +7,14 @@ import { FreeRide } from './free.js';
 import { say, kmTxt } from './voice.js';
 import { amb, setAmbience, applyAmbience, rememberFog, updateAmbience } from './weather.js';
 import { zoneColor } from './workout.js';
-import { wo, tickWorkout, updateWorkoutHUD, renderWorkouts, importZwo, startWorkout } from './workout.js';
+import { wo, tickWorkout, updateWorkoutHUD, renderWorkouts, importZwo, startWorkout, stopWorkout, allWorkouts } from './workout.js';
 import { game, resetGame, tickGame, ghostLap, ghostGap } from './game.js';
 import { rec, startRide, sample, saveCur, finishRide, renderRides, toLatLon, ridesUI } from './rides.js';
 import { afterRide, showSummary, showLevel, renderBadges } from './summary.js';
 import { renderer, scene, cam, sun, followSun, clearWorld, buildProcWorld, buildCity, buildRider, animRider, leanRider } from './world.js';
 import * as W from './world.js';
-import { buildStadium, updateStadium, stadiumDist, hasStadium, tickMatch, scoreText, match, audio } from './stayen.js';
+import { buildStadium, updateStadium, stadiumDist, hasStadium, tickMatch, scoreText, match, audio, setMatchMinute } from './stayen.js';
+import { fixtures, liveMatch, fixtureText } from './matchday.js';
 import { spLogin, spLogout, spHandleRedirect, spPoll, spToggle, spNext, spPrev, spPlaylists, spConnected } from './spotify.js';
 
 let googleMod = null; // wordt pas geladen als je Google 3D kiest
@@ -322,6 +323,80 @@ function voiceTick(t) {
   if (hasStadium() && match.last === 'home' && match.goalAt !== vGoal && t - match.goalAt < 1.5 && stadiumDist(rider.position) < 800) { vGoal = match.goalAt; say('Goal voor STVV!', 2); }
 }
 
+/* ---------- startscherm ---------- */
+const homeOpen = () => $('home').classList.contains('show');
+let homeMode = store.get('homeMode', 'vrij');
+const WBG = w => w.google ? 'linear-gradient(135deg,#0f5960,#1f8a7a 60%,#7cc4a0)' : w.free ? 'linear-gradient(135deg,#123a6b,#2a6fc0 60%,#62b0e8)' : /Haspengouw/.test(w.name) ? 'linear-gradient(135deg,#2f5d22,#5f9a3a 55%,#f3c6d6)' : /Tongeren/.test(w.name) ? 'linear-gradient(135deg,#5a4320,#a8823e 60%,#e8cf8a)' : w.file ? 'linear-gradient(135deg,#5a2618,#b4644a 55%,#ffd400)' : 'linear-gradient(135deg,#2c2450,#5c4aa0 60%,#a89be0)';
+function renderHome() {
+  $('hWorlds').innerHTML = WORLDS.map(w => `<button class="hw${w.id === cfg.route ? ' on' : ''}" data-id="${w.id}" style="--bg:${WBG(w)}"><em>${w.google ? 'Google 3D' : w.free ? 'Vrij rijden' : w.file ? 'Echte kaart' : 'Verzonnen'}</em><b>${w.name}</b><span>${w.info}</span></button>`).join('');
+  $('hWorlds').querySelectorAll('.hw').forEach(b => b.onclick = () => { const id = +b.dataset.id; if (id !== cfg.route) setWorld(id).then(renderHome); else renderHome(); });
+  const wd = WORLDS.find(w => w.id === cfg.route) || {};
+  $('hStartL').style.display = wd.free ? '' : 'none';
+  document.querySelectorAll('.seg3 button').forEach(b => b.classList.toggle('on', b.dataset.m === homeMode));
+  $('hoTraining').classList.toggle('show', homeMode === 'training'); $('hoRace').classList.toggle('show', homeMode === 'race');
+  const wx = { zon: 'zonnig', bewolkt: 'bewolkt', regen: 'regen', buiten: 'echt weer' }[$('hWx').value], tm = $('hTime').value;
+  const what = homeMode === 'training' ? ($('hWo').selectedOptions[0] || {}).textContent : homeMode === 'race' ? 'wedstrijd van ' + $('hRaceKm').value + ' km' : wd.free ? 'vrij rondrijden' : 'vrij fietsen';
+  $('hSum').textContent = (wd.name || '') + ' · ' + what + ' · ' + (tm === 'klok' ? 'echte tijd' : tm) + ', ' + wx;
+}
+function syncHome() {
+  for (const [a, b] of [['sBike', 'hBike'], ['sHr', 'hHr']]) { const src = $(a), dst = $(b); dst.className = 'hSt ' + (src.classList.contains('on') ? 'on' : src.classList.contains('wait') ? 'wait' : ''); dst.querySelector('span').textContent = src.querySelector('span').textContent; }
+  $('hLvl').innerHTML = $('sLvl').innerHTML;
+}
+let fx = null;
+async function refreshFixture() {
+  fx = await fixtures(); const ft = fixtureText(fx); $('mdTxt').textContent = ft.t; document.querySelector('.mday').classList.toggle('live', ft.live);
+}
+async function goStayen() {
+  const want = cfg.route === 4 ? 4 : 3;
+  $('home').classList.remove('show'); document.body.classList.remove('home');
+  if (cfg.route !== want || free) await setWorld(want);
+  // dichtste punt van het parcours bij het stadion, 350 m ervoor starten
+  let best = 1e9, bi = 0; route.pts.forEach((p, i) => { const d = stadiumDist({ x: p[0], z: p[1] }); if (d < best) { best = d; bi = i; } });
+  dist = rideStart = route.s[bi] - 350; speed = 0; camYaw = null; lastY = null;
+  bots.forEach((b, i) => { b.dist = dist + 25 + i * 30; b.speed = 0; });
+  resetGame(route, 'w' + cfg.route + ':' + Math.round(route.len));
+  const live = fx && liveMatch(fx);
+  if (live) { match.real = live.kick; match.awayName = live.away.replace(/^(K|R|KRC|KV|KAA|RSC|RAFC|KVC|SV|OH|KAS)\s+/, ''); match.home = 0; match.away = 0; }
+  else { match.awayName = ''; setMatchMinute(elapsedT(), 8); }
+  if (wo.cur) stopWorkout(false);
+  audio.unlock(); say(live ? 'Welkom op Stayen. De match is bezig!' : 'Welkom op Stayen. Allez Kanaries!', 2);
+  setRiding(true); resize();
+}
+const elapsedT = () => (performance.now() - t0) / 1000;
+$('mdGo').onclick = goStayen;
+function openHome() {
+  refreshFixture();
+  setRiding(false); $('dlg').close(); stopRace();
+  $('hWo').innerHTML = allWorkouts().map(w => `<option value="${w.id}">${w.name} (${Math.round(w.blocks.reduce((a, b) => a + b.d, 0) / 60)} min)</option>`).join('');
+  $('hWo').value = store.get('homeWo', 'rustig'); $('hTime').value = amb.time; $('hWx').value = amb.wx; $('hStart').value = store.get('start', 0);
+  document.body.classList.add('home'); $('home').classList.add('show'); renderHome(); syncHome();
+}
+setInterval(() => { if (homeOpen()) syncHome(); }, 500);
+document.querySelectorAll('.seg3 button').forEach(b => b.onclick = () => { homeMode = b.dataset.m; store.set('homeMode', homeMode); renderHome(); });
+for (const id of ['hWo', 'hRaceKm', 'hRaceLvl']) $(id).onchange = () => { if (id === 'hWo') store.set('homeWo', $('hWo').value); renderHome(); };
+$('hTime').onchange = e => { setAmbience(e.target.value, null); $('iTime').value = e.target.value; renderHome(); };
+$('hWx').onchange = e => { setAmbience(null, e.target.value); $('iWx').value = e.target.value; renderHome(); };
+$('hStart').onchange = e => { store.set('start', +e.target.value); $('iStart').value = e.target.value; if (free) setWorld(cfg.route); };
+$('hcBike').onclick = () => connectBike(false);
+$('hcHr').onclick = connectHR;
+$('hcDemo').onclick = () => $('cDemo').onclick();
+$('hMenu').onclick = () => $('dlg').showModal();
+$('cHome').onclick = () => openHome();
+for (const [k, id, lab] of [['sfeer', 'fSfeer', 'sndSfeer'], ['lied', 'fLied', 'sndLied'], ['goal', 'fGoal', 'sndGoal']]) {
+  $(id).onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const d = await audio.setCustom(k, f); $(lab).textContent = f.name + ' · ' + d; store.set('snd_' + k, $(lab).textContent); audio.preview(k); toast('Geluid geladen. Je hoort het voortaan aan Stayen.', 4000); } catch (er) { toast('Dit geluidsbestand kan niet gelezen worden. Probeer mp3, m4a of wav.', 6000); } e.target.value = ''; };
+  document.querySelector(`[data-del="${k}"]`).onclick = async () => { await audio.setCustom(k, null); $(lab).textContent = 'geen'; store.set('snd_' + k, 'geen'); };
+  $(lab).textContent = store.get('snd_' + k, 'geen');
+}
+$('hGo').onclick = () => {
+  if (!live.demo && !$('sBike').classList.contains('on')) toast('Er is nog geen fiets verbonden. Verbind je fiets via het menu of kies de demomodus.', 6000);
+  $('home').classList.remove('show'); document.body.classList.remove('home');
+  if (wo.cur) stopWorkout(false);
+  if (homeMode === 'training') startWorkout($('hWo').value);
+  if (homeMode === 'race') startRace(+$('hRaceKm').value, $('hRaceLvl').value);
+  if (!riding) setRiding(true);
+  resize();
+};
+
 /* ---------- camera ---------- */
 const CAMS = { achter: { n: 'Achter de renner', v: [5.2, 2.4, 14, 1.1] }, dicht: { n: 'Dichtbij', v: [3, 1.5, 10, 1.1] }, eerste: { n: 'Eerste persoon', v: [0, 0, 0, 0] }, drone: { n: 'Drone', v: [16, 11, 6, 0] }, tv: { n: 'Tv-beeld', v: [0, 0, 0, 0] } };
 let camMode = CAMS[store.get('cam', 'achter')] ? store.get('cam', 'achter') : 'achter', camNameT = 0;
@@ -468,11 +543,11 @@ document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
   document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === t.dataset.t));
 });
-bt.onConnected = () => { $('demo').classList.remove('show'); $('dlg').close(); if (!riding) setRiding(true); };
+bt.onConnected = () => { $('demo').classList.remove('show'); live.demo = false; if (homeOpen()) return; $('dlg').close(); if (!riding) setRiding(true); };
 $('cBike').onclick = () => connectBike(false);
 $('cBikeAll').onclick = () => connectBike(true);
 $('cHr').onclick = connectHR;
-$('cDemo').onclick = () => { live.demo = true; live.src = 'demo'; $('demo').classList.add('show'); setChip('sBike', 'on', 'Demomodus'); $('dlg').close(); if (!riding) setRiding(true); };
+$('cDemo').onclick = () => { live.demo = true; live.src = 'demo'; $('demo').classList.add('show'); setChip('sBike', 'on', 'Demomodus'); if (homeOpen()) return; $('dlg').close(); if (!riding) setRiding(true); };
 $('dMinus').onclick = () => setDemoTarget(-20);
 $('dPlus').onclick = () => setDemoTarget(20);
 
@@ -523,6 +598,6 @@ $('plClose').onclick = () => $('plDlg').close();
   if (qs.has('tijd') || qs.has('weer')) setAmbience(qs.get('tijd'), qs.get('weer'));
   requestAnimationFrame(frame);
   if (spConnected()) spPoll();
-  if (!store.get('seen2', false) && !qs.has('nodlg')) { store.set('seen2', true); $('dlg').showModal(); }
+  if (!qs.has('nodlg') && !qs.has('code')) openHome();
   log(navigator.bluetooth ? 'Web Bluetooth beschikbaar' : 'Web Bluetooth niet beschikbaar in deze browser');
 })();

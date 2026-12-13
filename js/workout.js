@@ -45,7 +45,7 @@ export function parseZwo(text, fname) {
 
 /* ---------- lopende training ---------- */
 export const wo = { cur: null, t: 0, bi: 0, inBlock: 0, best60: 0, win: [], lowFor: 0 };
-const allWorkouts = () => [...BUILTIN, ...store.get('zwo', [])];
+export const allWorkouts = () => [...BUILTIN, ...store.get('zwo', [])];
 const total = w => w.blocks.reduce((a, b) => a + b.d, 0);
 const watt = (w, b, f) => b.free ? null : (w.abs ? 1 : cfg.ftp) * (b.p0 + (b.p1 - b.p0) * f);
 

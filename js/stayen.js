@@ -177,10 +177,15 @@ export function stadiumDist(p) { return S ? Math.hypot(p.x - S.center[0], p.z - 
 export const hasStadium = () => !!S;
 
 /* ---------- wedstrijd ---------- */
-export const match = { min: 0, home: 0, away: 0, excite: 0, goalAt: -99, last: null };
+export const match = { min: 0, home: 0, away: 0, excite: 0, goalAt: -99, last: null, offset: 0, real: null, awayName: '' };
 const MIN = 8; // 1 wedstrijdminuut = 8 seconden
+// echte aftrap (match.real = tijdstip in ms): speelminuut volgt de klok, rust na 45'
+function realMinute() {
+  const e = (Date.now() - match.real) / 60000;
+  if (e < 0) return 0; if (e <= 46) return Math.max(1, Math.ceil(e)); if (e < 61) return 45; return Math.min(99, Math.ceil(e - 15));
+}
 export function tickMatch(t, near) {
-  const m = Math.floor(t / MIN) % 100; // 0-90 + rust
+  const m = match.real ? realMinute() : Math.floor((t + match.offset) / MIN) % 100; // 0-90 + rust
   if (m < match.min) { match.home = 0; match.away = 0; }
   if (m !== match.min) {
     match.min = m;
@@ -197,22 +202,27 @@ function goal(side, t, near) {
   if (side === 'home') { audio.goal(); if (near) toast('GOAL voor STVV! ' + match.home + ' - ' + match.away, 3500); }
   else { audio.groan(); if (near) toast('Tegendoelpunt… ' + match.home + ' - ' + match.away + '. Kom op Kanaries!', 3000); }
 }
-export function scoreText() { const m = match.min; return 'STVV ' + match.home + ' - ' + match.away + ' Bezoekers · ' + (m > 90 ? 'einde' : m === 45 ? 'rust' : m + "'"); }
+export function scoreText() { const m = match.min; return 'STVV ' + match.home + ' - ' + match.away + ' ' + (match.awayName || 'Bezoekers') + ' · ' + (m > 92 ? 'einde' : m === 45 && match.real && (Date.now() - match.real) / 60000 > 46 ? 'rust' : m === 45 && !match.real ? 'rust' : m + "'"); }
+// start de (gesimuleerde) match zodat het nu speelminuut 'min' is
+export function setMatchMinute(t, min) { match.real = null; match.offset = min * MIN - t; match.home = 0; match.away = 0; match.min = min; }
 
 /* ---------- stadiongeluid (gesynthetiseerd met Web Audio) ---------- */
 export const audio = (() => {
   let ctx = null, master = null, roarG = null, murmurG = null, chantT = 0, enabled = true, vol = 0;
+  const synthG = [], custom = { sfeer: null, goal: null, lied: null }; let sfeerG = null, sfeerSrc = null;
   function noiseBuf(sec) {
     const b = ctx.createBuffer(1, ctx.sampleRate * sec, ctx.sampleRate), d = b.getChannelData(0); let b0 = 0, b1 = 0, b2 = 0;
     for (let i = 0; i < d.length; i++) { const w = Math.random() * 2 - 1; b0 = .99765 * b0 + w * .099; b1 = .963 * b1 + w * .2965; b2 = .57 * b2 + w * 1.0527; d[i] = (b0 + b1 + b2 + w * .1848) * .18; }
     return b;
   }
-  function loop(buf, f, q, gain) { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = q; const g = ctx.createGain(); g.gain.value = gain; s.connect(bp).connect(g).connect(master); s.start(); return g; }
+  function loop(buf, f, q, gain) { /* synthG houdt de synthetische lagen bij */ const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = q; const g = ctx.createGain(); g.gain.value = gain; s.connect(bp).connect(g).connect(master); s.start(); return g; }
   function init() {
     if (ctx) return; ctx = new (window.AudioContext || window.webkitAudioContext)();
     master = ctx.createGain(); master.gain.value = 0; master.connect(ctx.destination);
     const nb = noiseBuf(4);
-    murmurG = loop(nb, 520, .6, .9); loop(nb, 1400, .9, .25);
+    murmurG = loop(nb, 520, .6, .9); synthG.push(murmurG, loop(nb, 1400, .9, .25));
+    sfeerG = ctx.createGain(); sfeerG.gain.value = 0; sfeerG.connect(master);
+    loadCustom();
     roarG = loop(nb, 900, .7, 0);
   }
   function clap(at, g = .5) { const s = ctx.createBufferSource(); s.buffer = noiseBuf(.15); const hp = ctx.createBiquadFilter(); hp.type = 'bandpass'; hp.frequency.value = 1700; hp.Q.value = .8; const e = ctx.createGain(); e.gain.setValueAtTime(g, at); e.gain.exponentialRampToValueAtTime(.001, at + .12); s.connect(hp).connect(e).connect(master); s.start(at); }
@@ -236,7 +246,18 @@ export const audio = (() => {
     for (const o of voices) o.stop(tt + .6);
     return tt;
   }
+  function play(buf, g = 1) { const s = ctx.createBufferSource(); s.buffer = buf; const gg = ctx.createGain(); gg.gain.value = g; s.connect(gg).connect(master); s.start(); return s; }
+  function applySfeer() {
+    if (sfeerSrc) { try { sfeerSrc.stop(); } catch (e) { } sfeerSrc = null; }
+    if (custom.sfeer) { sfeerSrc = ctx.createBufferSource(); sfeerSrc.buffer = custom.sfeer; sfeerSrc.loop = true; sfeerSrc.connect(sfeerG); sfeerSrc.start(); sfeerG.gain.value = 1; for (const g of synthG) g.gain.value = 0; }
+    else sfeerG.gain.value = 0;
+  }
+  async function loadCustom() {
+    for (const k of Object.keys(custom)) { try { const ab = await idbGet(k); if (ab) custom[k] = await ctx.decodeAudioData(ab.slice(0)); } catch (e) { } }
+    applySfeer();
+  }
   function chant() {
+    if (custom.lied) { play(custom.lied, 1); return; }
     const now = ctx.currentTime + .05, beat = .32;
     const songs = [
       [[67, 1], [67, 1], [64, 2], [67, 1], [67, 1], [64, 2], [69, 1], [67, 1], [65, 1], [64, 1], [62, 4]],
@@ -253,18 +274,33 @@ export const audio = (() => {
   function whistle(at) { const o = ctx.createOscillator(); o.frequency.value = 2900; const lfo = ctx.createOscillator(); lfo.frequency.value = 28; const lg = ctx.createGain(); lg.gain.value = 120; lfo.connect(lg).connect(o.frequency); const e = ctx.createGain(); e.gain.setValueAtTime(0, at); e.gain.linearRampToValueAtTime(.08, at + .02); e.gain.setValueAtTime(.08, at + .45); e.gain.linearRampToValueAtTime(0, at + .5); o.connect(e).connect(master); o.start(at); lfo.start(at); o.stop(at + .55); lfo.stop(at + .55); }
   return {
     unlock() { try { init(); ctx.resume(); } catch (e) { } },
+    // eigen opname (sfeer = doorlopend, goal, lied): bewaard op dit toestel
+    async setCustom(kind, file) {
+      init(); await ctx.resume();
+      if (!file) { custom[kind] = null; await idbSet(kind, null); if (kind === 'sfeer') applySfeer(); return 'verwijderd'; }
+      const ab = await file.arrayBuffer(); const buf = await ctx.decodeAudioData(ab.slice(0));
+      custom[kind] = buf; await idbSet(kind, ab); if (kind === 'sfeer') applySfeer();
+      return Math.round(buf.duration) + ' s';
+    },
+    hasCustom(kind) { return !!custom[kind]; },
+    preview(kind) { init(); ctx.resume(); if (custom[kind]) { master.gain.setTargetAtTime(.9, ctx.currentTime, .05); const s = play(custom[kind]); setTimeout(() => { try { s.stop(); } catch (e) { } }, 6000); } },
     set enabled(v) { enabled = v; }, get enabled() { return enabled; },
     update(near, t) {
       if (!ctx) return;
       const target = enabled ? near : 0; vol += (target - vol) * .05;
       master.gain.setTargetAtTime(vol * .9, ctx.currentTime, .2);
       if (vol > .05) {
-        murmurG.gain.setTargetAtTime(.7 + Math.sin(t * .23) * .25 + Math.sin(t * .071) * .2, ctx.currentTime, .5);
+        if (!custom.sfeer) murmurG.gain.setTargetAtTime(.7 + Math.sin(t * .23) * .25 + Math.sin(t * .071) * .2, ctx.currentTime, .5);
         if (t - chantT > 22 + Math.random() * 10) { chantT = t; chant(); }
         if (Math.random() < .002) whistle(ctx.currentTime + .1);
       }
     },
-    goal() { if (!ctx) return; const n = ctx.currentTime; roarG.gain.cancelScheduledValues(n); roarG.gain.setValueAtTime(0, n); roarG.gain.linearRampToValueAtTime(2.6, n + 1.2); roarG.gain.setTargetAtTime(0, n + 6, 2); horn(n + .4); horn(n + 2.6); for (let k = 0; k < 16; k++) clap(n + 2 + k * .25, .5); },
+    goal() { if (!ctx) return; const n = ctx.currentTime; if (custom.goal) play(custom.goal, 1.2); roarG.gain.cancelScheduledValues(n); roarG.gain.setValueAtTime(0, n); roarG.gain.linearRampToValueAtTime(2.6, n + 1.2); roarG.gain.setTargetAtTime(0, n + 6, 2); horn(n + .4); horn(n + 2.6); for (let k = 0; k < 16; k++) clap(n + 2 + k * .25, .5); },
     groan() { if (!ctx) return; const n = ctx.currentTime; murmurG.gain.setTargetAtTime(.25, n, .3); roarG.gain.setValueAtTime(.5, n); roarG.gain.setTargetAtTime(0, n + .5, .6); whistle(n + .2); },
   };
 })();
+
+/* opslag van eigen geluiden (IndexedDB) */
+function idb() { return new Promise((res, rej) => { const r = indexedDB.open('cc-audio', 1); r.onupgradeneeded = () => r.result.createObjectStore('snd'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function idbGet(k) { const d = await idb(); return new Promise(res => { const q = d.transaction('snd').objectStore('snd').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); }
+async function idbSet(k, v) { const d = await idb(); return new Promise(res => { const t = d.transaction('snd', 'readwrite'); v == null ? t.objectStore('snd').delete(k) : t.objectStore('snd').put(v, k); t.oncomplete = res; t.onerror = res; }); }

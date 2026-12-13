@@ -97,12 +97,39 @@
 </div>
 
 <div id="credit"></div>
+<section id="home" aria-label="Startscherm">
+  <div class="hIn">
+    <header class="hHead"><svg class="logo" viewBox="0 0 220 44" aria-label="Cyclecircle"><circle cx="22" cy="22" r="17" fill="none" stroke="#fff" stroke-width="4" opacity=".9"/><path d="M22 5a17 17 0 0 1 16.2 11.8" fill="none" stroke="#ff6a13" stroke-width="4.5" stroke-linecap="round"/><circle cx="22" cy="22" r="4" fill="#ff6a13"/><path d="M22 22 L33 12" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/><text x="48" y="31" font-family="Barlow Condensed,sans-serif" font-weight="800" font-style="italic" font-size="29" letter-spacing=".5" fill="#fff">CYCLE<tspan fill="#ff6a13">CIRCLE</tspan></text></svg><div class="hMe"><span id="hLvl" class="chip lvl"></span><button id="hMenu">Instellingen</button></div></header>
+    <div class="mday"><div><b>Matchdag op Stayen</b><span id="mdTxt">Start vlak bij het stadion terwijl STVV speelt.</span></div><button class="pri" id="mdGo">Rijd naar Stayen</button></div>
+    <div class="hGrid">
+      <div class="hCol">
+        <h3>1. Verbinden</h3>
+        <div class="hDev"><div class="hSt" id="hBike"><i></i><span>Fiets niet verbonden</span></div><button class="pri" id="hcBike">Fiets verbinden</button></div>
+        <div class="hDev"><div class="hSt" id="hHr"><i></i><span>Geen hartslag</span></div><button id="hcHr">Hartslagband</button></div>
+        <button id="hcDemo" class="link">Geen fiets bij de hand? Probeer de demomodus</button>
+        <h3>3. Wat ga je doen?</h3>
+        <div class="seg3" role="tablist"><button data-m="vrij" class="on">Vrij fietsen</button><button data-m="training">Training</button><button data-m="race">Wedstrijd</button></div>
+        <div class="hOpt" id="hoTraining"><label>Training<select id="hWo"></select></label></div>
+        <div class="hOpt" id="hoRace"><div class="grid2"><label>Afstand<select id="hRaceKm"><option value="3">3 km</option><option value="5" selected>5 km</option><option value="10">10 km</option><option value="20">20 km</option></select></label><label>Tegenstand<select id="hRaceLvl"><option value="makkelijk">Makkelijk</option><option value="gelijk" selected>Aan mijn niveau</option><option value="zwaar">Zwaar</option></select></label></div></div>
+        <h3>4. Sfeer</h3>
+        <div class="grid2"><label>Tijd van de dag<select id="hTime"><option value="dag">Dag</option><option value="avond">Avond</option><option value="nacht">Nacht</option><option value="klok">Volgens de klok</option></select></label>
+        <label>Weer<select id="hWx"><option value="zon">Zonnig</option><option value="bewolkt">Bewolkt</option><option value="regen">Regen</option><option value="buiten">Zoals nu buiten</option></select></label></div>
+      </div>
+      <div class="hCol">
+        <h3>2. Kies je wereld</h3>
+        <div class="hWorlds" id="hWorlds"></div>
+        <label id="hStartL">Vertrekpunt<select id="hStart"><option value="0">Grote Markt</option><option value="1">Stayen</option><option value="2">Station</option><option value="3">Begijnhof</option><option value="4">Speelhof</option></select></label>
+      </div>
+    </div>
+    <footer class="hFoot"><span id="hSum"></span><button class="pri hgo" id="hGo">Start</button></footer>
+  </div>
+</section>
 <div id="toast"></div>
 <div id="load" class="glass show splash"><div class="splashIn"><svg class="logo" viewBox="0 0 220 44" aria-label="Cyclecircle"><circle cx="22" cy="22" r="17" fill="none" stroke="#fff" stroke-width="4" opacity=".9"/><path d="M22 5a17 17 0 0 1 16.2 11.8" fill="none" stroke="#ff6a13" stroke-width="4.5" stroke-linecap="round"/><circle cx="22" cy="22" r="4" fill="#ff6a13"/><path d="M22 22 L33 12" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/><text x="48" y="31" font-family="Barlow Condensed,sans-serif" font-weight="800" font-style="italic" font-size="29" letter-spacing=".5" fill="#fff">CYCLE<tspan fill="#ff6a13">CIRCLE</tspan></text></svg><div class="spin"></div><span id="loadT">Laden…</span></div></div>
 
 <dialog id="dlg">
   <div class="dlg">
-    <header><h2><svg class="logo" viewBox="0 0 220 44" aria-label="Cyclecircle"><circle cx="22" cy="22" r="17" fill="none" stroke="#fff" stroke-width="4" opacity=".9"/><path d="M22 5a17 17 0 0 1 16.2 11.8" fill="none" stroke="#ff6a13" stroke-width="4.5" stroke-linecap="round"/><circle cx="22" cy="22" r="4" fill="#ff6a13"/><path d="M22 22 L33 12" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/><text x="48" y="31" font-family="Barlow Condensed,sans-serif" font-weight="800" font-style="italic" font-size="29" letter-spacing=".5" fill="#fff">CYCLE<tspan fill="#ff6a13">CIRCLE</tspan></text></svg></h2><button id="cClose" aria-label="Sluiten">Sluiten</button></header>
+    <header><h2><svg class="logo" viewBox="0 0 220 44" aria-label="Cyclecircle"><circle cx="22" cy="22" r="17" fill="none" stroke="#fff" stroke-width="4" opacity=".9"/><path d="M22 5a17 17 0 0 1 16.2 11.8" fill="none" stroke="#ff6a13" stroke-width="4.5" stroke-linecap="round"/><circle cx="22" cy="22" r="4" fill="#ff6a13"/><path d="M22 22 L33 12" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/><text x="48" y="31" font-family="Barlow Condensed,sans-serif" font-weight="800" font-style="italic" font-size="29" letter-spacing=".5" fill="#fff">CYCLE<tspan fill="#ff6a13">CIRCLE</tspan></text></svg></h2><div class="row" style="margin:0;flex-wrap:nowrap"><button id="cHome">Startscherm</button><button id="cClose" aria-label="Sluiten">Sluiten</button></div></header>
     <div class="tabs" role="tablist">
       <button class="tab on" data-t="tVerb">Verbinden</button>
       <button class="tab" data-t="tWereld">Wereld</button>
@@ -178,6 +205,13 @@
         <label class="chk"><input id="iVoice" type="checkbox"> Stemcoach (meldingen in het Nederlands)</label>
       </div>
       <p class="small">Geeft de fiets alleen cadans door, dan schat de app je vermogen uit cadans en weerstandsniveau. Kwaliteit wijzigen herlaadt de app.</p>
+      <h3>Eigen stadiongeluid</h3>
+      <p class="small">Neem zelf geluid op in Stayen (bijvoorbeeld met je gsm) en laad het hier. Het blijft alleen op dit toestel. Zonder eigen geluid maakt de app zelf sfeer.</p>
+      <div class="snds">
+        <div class="snd"><b>Sfeer</b><span id="sndSfeer">geen</span><label class="btn" for="fSfeer">Kies</label><input id="fSfeer" type="file" accept="audio/*" hidden><button data-del="sfeer">✕</button></div>
+        <div class="snd"><b>Lied of chant</b><span id="sndLied">geen</span><label class="btn" for="fLied">Kies</label><input id="fLied" type="file" accept="audio/*" hidden><button data-del="lied">✕</button></div>
+        <div class="snd"><b>Goal</b><span id="sndGoal">geen</span><label class="btn" for="fGoal">Kies</label><input id="fGoal" type="file" accept="audio/*" hidden><button data-del="goal">✕</button></div>
+      </div>
       <div class="row"><button id="cFull">Volledig scherm</button></div>
     </div>
   </div>
