@@ -65,6 +65,21 @@ function canvasTex(w, h, draw, repeat = true) {
 let seed = 1; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 function speckle(x, w, h, n, cols, s = 1.5) { for (let i = 0; i < n; i++) { x.fillStyle = cols[i % cols.length]; x.fillRect(rnd() * w, rnd() * h, s, s); } }
 
+const PBR = cfg.quality !== 'laag', TEX = new THREE.TextureLoader(), texBase = new URL('../assets/tex/', import.meta.url).href;
+const tintMask = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#if defined( USE_COLOR ) && defined( USE_MAP )
+  diffuseColor.rgb *= mix( vec3( 1.0 ), vColor.rgb, clamp( sampledDiffuseColor.a * 2.0 - 1.0, 0.0, 1.0 ) ); diffuseColor.a = opacity;
+#elif defined( USE_COLOR )
+  diffuseColor.rgb *= vColor.rgb;
+#endif`); };
+function loadInto(tex, name) { // vervangt het canvasbeeld zodra de echte textuur binnen is
+  if (!PBR) return; TEX.load(texBase + name + '.webp', t => { tex.image = t.image; tex.needsUpdate = true; });
+}
+const normals = new Map(); // kleurtextuur -> normal map
+function normalFor(tex, name, scale = 1, repeat) {
+  if (!PBR) return null; const n = TEX.load(texBase + name + '_n.webp', () => { for (const m of allMats) if (m.map && normals.get(m.map) === n) { m.normalMap = n; m.needsUpdate = true; } });
+  n.wrapS = n.wrapT = THREE.RepeatWrapping; if (repeat) n.repeat.copy(repeat); n.anisotropy = 4; n.userData.scale = scale; normals.set(tex, n); return n;
+}
+const allMats = new Set();
 // Asfalt met witte middenstreep (1 tegel = 12 m lang, 7,2 m breed)
 export const roadTex = canvasTex(128, 512, (x, w, h) => {
   x.fillStyle = '#4b4f54'; x.fillRect(0, 0, w, h);
@@ -76,7 +91,11 @@ export const roadTex = canvasTex(128, 512, (x, w, h) => {
 // Asfalt zonder lijnen (zijstraten)
 // wegdek: droog mat, nat glanzend met weerspiegelde lucht (zie weather.js)
 export const roadMats = new Map();
-function roadMat(tex, extra) { const k = tex.uuid + (extra.side || 0) + extra.polygonOffsetFactor; if (!roadMats.has(k)) roadMats.set(k, new THREE.MeshStandardMaterial({ map: tex, roughness: .95, metalness: 0, envMapIntensity: 0, ...extra })); return roadMats.get(k); }
+function roadMat(tex, extra) {
+  const k = tex.uuid + (extra.side || 0) + extra.polygonOffsetFactor;
+  if (!roadMats.has(k)) { const m = new THREE.MeshStandardMaterial({ map: tex, roughness: .95, metalness: 0, envMapIntensity: 0, ...extra }); const n = normals.get(tex); if (n && n.image) m.normalMap = n; m.normalScale.setScalar(n ? n.userData.scale : 1); allMats.add(m); roadMats.set(k, m); }
+  return roadMats.get(k);
+}
 // kasseien: rijen ronde, grijsbruine stenen
 export const cobTex = canvasTex(256, 256, (x, w, h) => {
   x.fillStyle = '#3c3a36'; x.fillRect(0, 0, w, h);
@@ -89,7 +108,9 @@ export const cobTex = canvasTex(256, 256, (x, w, h) => {
   }
 });
 cobTex.repeat.set(3.5, 1);
+loadInto(cobTex, 'cobble'); normalFor(cobTex, 'cobble', 1.2, cobTex.repeat);
 export const roadTex2 = canvasTex(128, 128, (x, w, h) => { x.fillStyle = '#50545a'; x.fillRect(0, 0, w, h); speckle(x, w, h, 2500, ['#5a5e63', '#464a4f', '#3f4348']); });
+{ const an = normalFor(roadTex, 'asphalt', .6); if (an) normals.set(roadTex2, an); }
 // Stoeptegels
 export const paveTex = canvasTex(128, 128, (x, w, h) => {
   x.fillStyle = '#b9b4aa'; x.fillRect(0, 0, w, h);
@@ -164,12 +185,21 @@ export const litTex = canvasTex(512, 512, (x, w, h) => {
   }
 });
 litTex.repeat.set(.25, .25);
+// Echte materialen: gegenereerde texturen (tools/gentex.py) met reliëf (normal map). Alfa van de kleurtextuur
+// is een tintmasker (0,5 = eigen kleur zoals raam en kozijn, 1 = muur die de gebouwkleur krijgt).
+function wallMat(map, lit, roughness = .9) {
+  const opts = { vertexColors: true, map, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: lit, emissiveIntensity: 0 };
+  const m = PBR ? new THREE.MeshStandardMaterial({ ...opts, roughness, metalness: 0, normalScale: new THREE.Vector2(.9, .9) }) : new THREE.MeshLambertMaterial(opts);
+  m.onBeforeCompile = tintMask; m.customProgramCacheKey = () => 'tint'; allMats.add(m); return m;
+}
+export const brick2Tex = canvasTex(128, 128, facadeDraw(true)), plaster2Tex = canvasTex(128, 128, facadeDraw(false));
+export const stoneTex = canvasTex(64, 64, (x, w, h) => { x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); speckle(x, w, h, 300, ['rgba(0,0,0,.06)']); });
 export const facadeMats = {
-  brick: new THREE.MeshLambertMaterial({ vertexColors: true, map: brickTex, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: litTex, emissiveIntensity: 0 }),
-  plaster: new THREE.MeshLambertMaterial({ vertexColors: true, map: plasterTex, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: litTex, emissiveIntensity: 0 }),
-  shop: new THREE.MeshLambertMaterial({ vertexColors: true, map: shopTex, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: shopLit, emissiveIntensity: 0 }),
-  house: new THREE.MeshLambertMaterial({ vertexColors: true, map: houseTex, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: litTex, emissiveIntensity: 0 }),
+  brick: wallMat(brickTex, litTex), brick2: wallMat(brick2Tex, litTex), plaster: wallMat(plasterTex, litTex), plaster2: wallMat(plaster2Tex, litTex),
+  shop: wallMat(shopTex, shopLit, .6), house: wallMat(houseTex, litTex), stone: wallMat(stoneTex, null),
 };
+for (const [t, n] of [[brickTex, 'brick1'], [brick2Tex, 'brick2'], [plasterTex, 'plaster1'], [plaster2Tex, 'plaster2'], [shopTex, 'shop'], [houseTex, 'house'], [stoneTex, 'stone']]) { loadInto(t, n); normalFor(t, n); }
+
 // gloed van straatlantaarns ('s avonds zichtbaar)
 const glowTex = canvasTex(64, 64, (x, w) => { const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,236,190,1)'); g.addColorStop(.25, 'rgba(255,200,120,.55)'); g.addColorStop(1, 'rgba(255,170,80,0)'); x.fillStyle = g; x.fillRect(0, 0, w, w); }, false);
 export const glowMat = new THREE.PointsMaterial({ map: glowTex, size: 5, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, color: 0xffffff });
@@ -180,6 +210,8 @@ export const roofTex = canvasTex(128, 128, (x, w, h) => {
   for (let y = 0; y < h; y += 10) { x.fillStyle = 'rgba(0,0,0,.22)'; x.fillRect(0, y, w, 2); for (let i = (y / 10) % 2 ? 0 : 8; i < w; i += 16) x.fillRect(i, y, 1, 10); }
   speckle(x, w, h, 1200, ['rgba(0,0,0,.08)', 'rgba(255,255,255,.12)']);
 });
+export const roofMat = PBR ? new THREE.MeshStandardMaterial({ vertexColors: true, map: roofTex, side: THREE.DoubleSide, roughness: .8, metalness: 0 }) : new THREE.MeshLambertMaterial({ vertexColors: true, map: roofTex, side: THREE.DoubleSide });
+allMats.add(roofMat); loadInto(roofTex, 'roof'); normalFor(roofTex, 'roof');
 
 /* ---------- wereld-groep ---------- */
 export let world = new THREE.Group(); scene.add(world);
@@ -497,13 +529,13 @@ export function buildCity(r) {
   {
     const buf = () => ({ v: [], c: [], uv: [], idx: [], n: 0 });
     const chunks = new Map(), CS = 300; // gebouwen per vak van 300 m, zodat verre vakken niet getekend worden
-    const chunk = (x, z) => { const k = Math.floor(x / CS) + ',' + Math.floor(z / CS); if (!chunks.has(k)) chunks.set(k, { brick: buf(), plaster: buf(), roof: buf(), shop: buf(), house: buf(), cx: (Math.floor(x / CS) + .5) * CS, cz: (Math.floor(z / CS) + .5) * CS }); return chunks.get(k); };
+    const chunk = (x, z) => { const k = Math.floor(x / CS) + ',' + Math.floor(z / CS); if (!chunks.has(k)) chunks.set(k, { brick: buf(), brick2: buf(), plaster: buf(), plaster2: buf(), stone: buf(), roof: buf(), shop: buf(), house: buf(), cx: (Math.floor(x / CS) + .5) * CS, cz: (Math.floor(z / CS) + .5) * CS }); return chunks.get(k); };
     const brickCols = [0xb4644a, 0xa85a42, 0xc07454, 0x9a5340, 0xb87a5c, 0x8f4e3c].map(h => new THREE.Color(h));
     const plasterCols = [0xefe9dc, 0xe4dccb, 0xd9d3c6, 0xf3efe6, 0xcfc6b3].map(h => new THREE.Color(h));
     const roofCols = [0x5b3a30, 0x3f4247, 0x6b3b2d, 0x34373c].map(h => new THREE.Color(h));
     const tmp = new THREE.Color(), tmp2 = new THREE.Color();
     // rechthoekige panden herkennen: kleinste omsluitende rechthoek langs een van de randen
-    const gableBox = (p, A) => {
+    const gableBox = (p, A, fill) => {
       let best = null;
       for (let i = 0; i < p.length; i++) {
         const a = p[i], e = p[(i + 1) % p.length], L = Math.hypot(e[0] - a[0], e[1] - a[1]); if (L < 1) continue;
@@ -512,21 +544,40 @@ export function buildCity(r) {
         for (const q of p) { const du = (q[0] - a[0]) * u[0] + (q[1] - a[1]) * u[1], dv = (q[0] - a[0]) * v[0] + (q[1] - a[1]) * v[1]; u0 = Math.min(u0, du); u1 = Math.max(u1, du); v0 = Math.min(v0, dv); v1 = Math.max(v1, dv); }
         const ar = (u1 - u0) * (v1 - v0); if (!best || ar < best.ar) best = { ar, a, u, v, u0, u1, v0, v1 };
       }
-      if (!best || A / best.ar < .82) return null;
+      if (!best || A / best.ar < fill) return null;
       let { a, u, v, u0, u1, v0, v1 } = best; let lu = u1 - u0, lv = v1 - v0;
       if (lv > lu) { [u, v] = [v, [-u[0], -u[1]]]; [u0, u1, v0, v1] = [v0, v1, -u1, -u0]; [lu, lv] = [lv, lu]; }
       const vm = (v0 + v1) / 2, um = (u0 + u1) / 2, o = [a[0] + u[0] * um + v[0] * vm, a[1] + u[1] * um + v[1] * vm];
       return [o, u, v, lu, lv];
+    };
+    // toren: vierkante schacht (natuursteen) met spits (n zijden); ook voor belforten
+    const stoneCol = new THREE.Color(0xd8d0c0), slate = new THREE.Color(0x39424a);
+    const addTower = (ch, x, z, y0, yTop, ts, spH, ang, sides = 4, col = stoneCol, spCol = slate) => {
+      const B = ch.stone, R = ch.roof, ca = Math.cos(ang), sa = Math.sin(ang), hs = ts / 2;
+      const cn = [[-hs, -hs], [hs, -hs], [hs, hs], [-hs, hs]].map(([a, b]) => [x + a * ca - b * sa, z + a * sa + b * ca]);
+      for (let i = 0; i < 4; i++) {
+        const a = cn[i], e = cn[(i + 1) % 4], n = B.n, uL = Math.max(1, Math.round(ts / 3.2));
+        B.v.push(a[0], y0, a[1], e[0], y0, e[1], e[0], yTop, e[1], a[0], yTop, a[1]); B.uv.push(0, 0, uL, 0, uL, (yTop - y0) / 3.1, 0, (yTop - y0) / 3.1);
+        B.c.push(col.r * .8, col.g * .8, col.b * .8, col.r * .8, col.g * .8, col.b * .8, col.r, col.g, col.b, col.r, col.g, col.b); B.idx.push(n, n + 1, n + 2, n, n + 2, n + 3); B.n += 4;
+      }
+      // kroonlijst + spits
+      const s0 = R.n, rr = hs * 1.08; R.v.push(x, yTop + spH, z); R.uv.push(0, spH / 2); R.c.push(spCol.r, spCol.g, spCol.b); R.n++;
+      for (let i = 0; i <= sides; i++) { const t = ang + Math.PI / sides + i / sides * Math.PI * 2, q = sides === 4 ? rr * Math.SQRT2 : rr; R.v.push(x + Math.cos(t) * q, yTop - .2, z + Math.sin(t) * q); R.uv.push(i * ts / sides / 2, 0); R.c.push(spCol.r, spCol.g, spCol.b); R.n++; }
+      for (let i = 0; i < sides; i++) R.idx.push(s0, s0 + 1 + i, s0 + 2 + i);
     };
     for (const b of d.buildings) {
       const p = b.p; if (p.length < 3) continue;
       let area = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) area += (p[j][0] + p[i][0]) * (p[j][1] - p[i][1]); area = area / 2;
       const ccw = area > 0, A = Math.abs(area);
       const big = /church|cathedral|chapel/.test(b.c);
+      const church = /church|cathedral/.test(b.c) && A > 180;
       let h = b.h || (big ? 20 : (b.c === 'garage' || b.c === 'shed' || A < 25) ? 3 : 5.5 + rnd() * 5 + (A > 400 ? 3 : 0));
+      if (church) h = Math.max(h, Math.min(16, 9 + A / 250));
       const base = b.y - 1.5, top = b.y + h;
       const ch = chunk(p[0][0], p[0][1]), roof = ch.roof;
-      const useBrick = big ? false : rnd() < .62, W = useBrick ? ch.brick : ch.plaster;
+      // gevelstijl: baksteen (wit of antraciet schrijnwerk), herenhuis met lijstwerk in het centrum, sobere pleistergevel
+      const useBrick = big ? false : rnd() < .62, centre = Math.hypot(p[0][0], p[0][1]) < 450;
+      const W = big ? ch.stone : useBrick ? (rnd() < .55 ? ch.brick : ch.brick2) : (centre && rnd() < .75 ? ch.plaster : ch.plaster2);
       const wc = (useBrick ? brickCols : plasterCols)[Math.floor(rnd() * 6) % (useBrick ? 6 : 5)];
       // benedenverdieping: winkelpui in het centrum, anders deur + raam
       let cx = 0, cz = 0; for (const q of p) { cx += q[0]; cz += q[1]; } cx /= p.length; cz /= p.length;
@@ -534,7 +585,8 @@ export function buildCity(r) {
       const GF = shop ? ch.shop : ch.house, gfRep = shop ? 12.8 : 6.4;
       const quad = (B, a, e, y0, y1, u1, v0, v1, col) => {
         const n = B.n; B.v.push(a[0], y0, a[1], e[0], y0, e[1], e[0], y1, e[1], a[0], y1, a[1]); B.uv.push(0, v0, u1, v0, u1, v1, 0, v1);
-        for (let k = 0; k < 4; k++) B.c.push(col.r, col.g, col.b);
+        // zachte schaduw onderaan de muur (omgevingsocclusie)
+        const ao = y0 < b.y ? .78 : 1; B.c.push(col.r * ao, col.g * ao, col.b * ao, col.r * ao, col.g * ao, col.b * ao, col.r, col.g, col.b, col.r, col.g, col.b);
         if (ccw) B.idx.push(n, n + 2, n + 1, n, n + 3, n + 2); else B.idx.push(n, n + 1, n + 2, n, n + 2, n + 3); B.n += 4;
       };
       for (let i = 0; i < p.length; i++) {
@@ -550,13 +602,13 @@ export function buildCity(r) {
       // dak
       const rc = big ? new THREE.Color(0x3d4a52) : roofCols[Math.floor(rnd() * 4)];
       let minR = 1e9; for (const q of p) minR = Math.min(minR, Math.hypot(q[0] - cx, q[1] - cz));
-      const pitched = !b.h && A < 450 && h > 4 && p.length <= 12;
-      const obb = pitched && gableBox(p, A);
+      const pitched = church || (!b.h && A < 450 && h > 4 && p.length <= 12);
+      const obb = pitched && gableBox(p, A, church ? .5 : .82);
       if (obb) {
         // zadeldak: nok evenwijdig aan de straatkant bij smalle rijhuizen, anders in de lengte
         const [o, u, v, lu, lv] = obb, row = lv < 8.5 && lu / lv > 1.5;
         const [ra, rb, la, lb] = row ? [v, u, lv, lu] : [u, v, lu, lv]; // nok langs ra
-        const ov = .35, rh = Math.min(5.5, Math.max(1.8, lb / 2 * (row ? .75 : .9)));
+        const ov = .35, rh = Math.min(church ? 11 : 5.5, Math.max(1.8, lb / 2 * (row ? .75 : .9)));
         const P = (s1, s2, y) => [o[0] + ra[0] * (s1 - la / 2) + rb[0] * s2, y, o[1] + ra[1] * (s1 - la / 2) + rb[1] * s2];
         const c1 = P(-ov, -lb / 2 - ov, top - .25), c2 = P(la + ov, -lb / 2 - ov, top - .25), c3 = P(la + ov, lb / 2 + ov, top - .25), c4 = P(-ov, lb / 2 + ov, top - .25);
         const r1 = P(-ov, 0, top + rh), r2 = P(la + ov, 0, top + rh);
@@ -569,6 +621,11 @@ export function buildCity(r) {
         for (const [q1, q2, q3] of [[P(0, -lb / 2, top), P(0, lb / 2, top), P(0, 0, top + rh - .2)], [P(la, -lb / 2, top), P(la, lb / 2, top), P(la, 0, top + rh - .2)]]) {
           const n = W.n; W.v.push(...q1, ...q2, ...q3); W.uv.push(0, 0, lb / 3.2, 0, lb / 6.4, .5); for (let k = 0; k < 3; k++) W.c.push(tmp.r, tmp.g, tmp.b); W.idx.push(n, n + 1, n + 2, n, n + 2, n + 1); W.n += 3;
         }
+        // kerktoren met naaldspits aan de westkant
+        if (church) {
+          const ts = Math.min(9, Math.max(5, lb * .42)), west = P(0, 0, 0)[0] < P(la, 0, 0)[0], s1 = west ? ts / 2 : la - ts / 2, c = P(s1, 0, 0);
+          addTower(ch, c[0], c[2], base, b.y + h + rh + 6 + Math.min(18, A / 120), ts, ts * 2.4, Math.atan2(ra[1], ra[0]), 8);
+        }
       } else if (pitched) {
         const rh = Math.min(5, Math.max(1.5, minR * .8));
         const c0 = roof.n; roof.v.push(cx, top + rh, cz); roof.uv.push(cx / 2, cz / 2); roof.c.push(rc.r, rc.g, rc.b); roof.n++;
@@ -580,17 +637,23 @@ export function buildCity(r) {
         for (const q of p) { roof.v.push(q[0], top, q[1]); roof.uv.push(q[0] / 2, q[1] / 2); roof.c.push(fc.r, fc.g, fc.b); roof.n++; }
         for (const t of tri) roof.idx.push(s0 + t[0], s0 + t[2], s0 + t[1], s0 + t[0], s0 + t[1], s0 + t[2]);
       }
+      // Sint-Truiden: belfort op het stadhuis (Grote Markt) en de abdijtoren
+      if (!d.o && b.c === 'public' && Math.hypot(cx + 39, cz - 122) < 25) addTower(ch, cx, cz, base, b.y + 30, 8, 12, Math.atan2(p[1][1] - p[0][1], p[1][0] - p[0][0]), 8, new THREE.Color(0xc9b8a0));
+      if (!d.o && b.c === 'monastery' && A > 5000) {
+        let nq = p[0]; for (const q of p) if (Math.hypot(q[0], q[1]) < Math.hypot(nq[0], nq[1])) nq = q;
+        const dl = Math.hypot(cx - nq[0], cz - nq[1]) || 1; addTower(ch, nq[0] + (cx - nq[0]) / dl * 9, nq[1] + (cz - nq[1]) / dl * 9, base, b.y + 40, 10, 7, Math.atan2(p[1][1] - p[0][1], p[1][0] - p[0][0]));
+      }
     }
     const mk = (o, map) => {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(o.v, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(o.c, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(o.uv, 2)); g.setIndex(o.idx); g.computeVertexNormals();
-      const mat = map === brickTex ? facadeMats.brick : map === plasterTex ? facadeMats.plaster : map === shopTex ? facadeMats.shop : map === houseTex ? facadeMats.house : new THREE.MeshLambertMaterial({ vertexColors: true, map, side: THREE.DoubleSide });
-      const m = new THREE.Mesh(g, mat); m.castShadow = true; m.receiveShadow = true; return m;
+      const m = new THREE.Mesh(g, map); m.castShadow = true; m.receiveShadow = true; return m;
     };
     w.userData.chunks = [];
     for (const c of chunks.values()) {
       const g = new THREE.Group(); g.userData.c = [c.cx, c.cz];
-      for (const [o, map] of [[c.brick, brickTex], [c.plaster, plasterTex], [c.roof, roofTex], [c.shop, shopTex], [c.house, houseTex]]) if (o.n) g.add(mk(o, map));
+      for (const k of ['brick', 'brick2', 'plaster', 'plaster2', 'stone', 'shop', 'house']) if (c[k].n) g.add(mk(c[k], facadeMats[k]));
+      if (c.roof.n) g.add(mk(c.roof, roofMat));
       w.add(g); w.userData.chunks.push(g);
     }
   }
