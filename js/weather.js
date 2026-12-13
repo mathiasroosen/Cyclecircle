@@ -64,7 +64,7 @@ export function applyAmbience() {
   const fogC = skyMat.uniforms.hor.value; scene.fog.color.copy(fogC); scene.background = fogC.clone();
   const fn = scene.userData.fogNear ?? 180, ff = scene.userData.fogFar ?? 1400;
   scene.fog.near = fn * (wet ? .2 : grey ? .75 : 1); scene.fog.far = ff * (wet ? .35 : grey ? .75 : 1) * (t === 'nacht' ? .7 : 1);
-  facadeMats.brick.emissiveIntensity = facadeMats.plaster.emissiveIntensity = T.win;
+  for (const m of Object.values(facadeMats)) m.emissiveIntensity = T.win;
   glowMat.visible = T.lamp; glowMat.size = t === 'nacht' ? 6 : 4; lampHeadMat.emissiveIntensity = T.lamp ? 1.4 : 0;
   stars.visible = T.stars && !grey; rain.visible = wet;
   rainMat.uniforms.col.value.setHex(t === 'nacht' ? 0x6f7e92 : 0xaebdcc);

@@ -104,6 +104,41 @@ const facadeDraw = (brick) => (x, w, h) => {
   x.fillStyle = '#d9d4c8'; x.fillRect(wx - 8, wy + wh + 2, ww + 16, 7);
 };
 export const brickTex = canvasTex(128, 128, facadeDraw(true));
+// benedenverdieping: winkelpuien (4 traveeën met elk een eigen uithangbord) en woninggevel met deur + raam
+const SIGNS = ['#1f5fa8', '#b8282e', '#2f7a46', '#e3b021', '#2b2b2b', '#7a3e8f', '#d4672a', '#0f8a8a'];
+const shopDraw = lit => (x, w, h) => {
+  const bw = w / 4;
+  for (let i = 0; i < 4; i++) {
+    const o = i * bw; x.save(); x.translate(o, 0);
+    if (!lit) { x.fillStyle = '#e9e4da'; x.fillRect(0, 0, bw, h); x.fillStyle = SIGNS[(i * 3 + 1) % SIGNS.length]; x.fillRect(4, h * .06, bw - 8, h * .14);
+      x.fillStyle = 'rgba(255,255,255,.85)'; for (let k = 0; k < 5; k++) x.fillRect(14 + k * 16, h * .1, 10, h * .05);
+      x.fillStyle = '#3a3d42'; x.fillRect(6, h * .24, bw - 12, h * .7); }
+    else { x.fillStyle = '#000'; x.fillRect(0, 0, bw, h); }
+    const gx = 10, gy = h * .27, gw = bw - 20, gh = h * .62;
+    if (lit) { x.fillStyle = `rgba(255,${200 + i * 10},${140 + i * 15},.95)`; x.fillRect(gx, gy, gw, gh); x.fillStyle = SIGNS[(i * 3 + 1) % SIGNS.length]; x.fillRect(4, h * .06, bw - 8, h * .14); }
+    else { const g = x.createLinearGradient(0, gy, 0, gy + gh); g.addColorStop(0, '#7f97ab'); g.addColorStop(.5, '#3b4c5c'); g.addColorStop(1, '#1d2731'); x.fillStyle = g; x.fillRect(gx, gy, gw, gh);
+      x.fillStyle = 'rgba(255,255,255,.16)'; x.beginPath(); x.moveTo(gx, gy + gh * .8); x.lineTo(gx + gw * .5, gy); x.lineTo(gx + gw * .75, gy); x.lineTo(gx + gw * .1, gy + gh); x.fill();
+      x.fillStyle = '#3a3d42'; x.fillRect(gx + gw * .62, gy, 4, gh); }
+    x.restore();
+  }
+};
+export const shopTex = canvasTex(512, 128, shopDraw(false));
+const shopLit = canvasTex(512, 128, shopDraw(true));
+const houseDraw = (x, w, h) => {
+  x.fillStyle = '#ffffff'; x.fillRect(0, 0, w, h);
+  x.fillStyle = 'rgba(0,0,0,.07)'; for (let y = 0; y < h; y += 8) { x.fillRect(0, y, w, 1); for (let i = (y / 8) % 2 ? 0 : 12; i < w; i += 24) x.fillRect(i, y, 1, 8); }
+  x.fillStyle = 'rgba(0,0,0,.25)'; x.fillRect(0, h * .9, w, h * .1); // plint
+  // deur (links)
+  const dx = w * .14, dw = w * .2, dy = h * .22; x.fillStyle = '#e8e2d6'; x.fillRect(dx - 5, dy - 5, dw + 10, h * .68 + 5);
+  x.fillStyle = '#3b2a20'; x.fillRect(dx, dy, dw, h * .68); x.fillStyle = 'rgba(255,255,255,.12)'; x.fillRect(dx + 5, dy + 6, dw - 10, h * .2);
+  x.fillStyle = '#c9a54a'; x.fillRect(dx + dw - 8, dy + h * .38, 4, 4);
+  // raam (rechts)
+  const wx = w * .6, ww = w * .26, wy = h * .2, wh = h * .52;
+  x.fillStyle = '#f4f1ea'; x.fillRect(wx - 5, wy - 5, ww + 10, wh + 10);
+  const g = x.createLinearGradient(0, wy, 0, wy + wh); g.addColorStop(0, '#5d7489'); g.addColorStop(1, '#22313f'); x.fillStyle = g; x.fillRect(wx, wy, ww, wh);
+  x.fillStyle = '#f4f1ea'; x.fillRect(wx + ww / 2 - 2, wy, 4, wh); x.fillStyle = '#d9d4c8'; x.fillRect(wx - 8, wy + wh + 4, ww + 16, 6);
+};
+export const houseTex = canvasTex(256, 128, houseDraw);
 export const plasterTex = canvasTex(128, 128, facadeDraw(false));
 
 // verlichte ramen voor de avond: 4×4 traveeën, willekeurig aan of uit
@@ -119,6 +154,8 @@ litTex.repeat.set(.25, .25);
 export const facadeMats = {
   brick: new THREE.MeshLambertMaterial({ vertexColors: true, map: brickTex, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: litTex, emissiveIntensity: 0 }),
   plaster: new THREE.MeshLambertMaterial({ vertexColors: true, map: plasterTex, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: litTex, emissiveIntensity: 0 }),
+  shop: new THREE.MeshLambertMaterial({ vertexColors: true, map: shopTex, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: shopLit, emissiveIntensity: 0 }),
+  house: new THREE.MeshLambertMaterial({ vertexColors: true, map: houseTex, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: litTex, emissiveIntensity: 0 }),
 };
 // gloed van straatlantaarns ('s avonds zichtbaar)
 const glowTex = canvasTex(64, 64, (x, w) => { const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,236,190,1)'); g.addColorStop(.25, 'rgba(255,200,120,.55)'); g.addColorStop(1, 'rgba(255,170,80,0)'); x.fillStyle = g; x.fillRect(0, 0, w, w); }, false);
@@ -421,11 +458,27 @@ export function buildCity(r) {
   {
     const buf = () => ({ v: [], c: [], uv: [], idx: [], n: 0 });
     const chunks = new Map(), CS = 300; // gebouwen per vak van 300 m, zodat verre vakken niet getekend worden
-    const chunk = (x, z) => { const k = Math.floor(x / CS) + ',' + Math.floor(z / CS); if (!chunks.has(k)) chunks.set(k, { brick: buf(), plaster: buf(), roof: buf(), cx: (Math.floor(x / CS) + .5) * CS, cz: (Math.floor(z / CS) + .5) * CS }); return chunks.get(k); };
+    const chunk = (x, z) => { const k = Math.floor(x / CS) + ',' + Math.floor(z / CS); if (!chunks.has(k)) chunks.set(k, { brick: buf(), plaster: buf(), roof: buf(), shop: buf(), house: buf(), cx: (Math.floor(x / CS) + .5) * CS, cz: (Math.floor(z / CS) + .5) * CS }); return chunks.get(k); };
     const brickCols = [0xb4644a, 0xa85a42, 0xc07454, 0x9a5340, 0xb87a5c, 0x8f4e3c].map(h => new THREE.Color(h));
     const plasterCols = [0xefe9dc, 0xe4dccb, 0xd9d3c6, 0xf3efe6, 0xcfc6b3].map(h => new THREE.Color(h));
     const roofCols = [0x5b3a30, 0x3f4247, 0x6b3b2d, 0x34373c].map(h => new THREE.Color(h));
-    const tmp = new THREE.Color();
+    const tmp = new THREE.Color(), tmp2 = new THREE.Color();
+    // rechthoekige panden herkennen: kleinste omsluitende rechthoek langs een van de randen
+    const gableBox = (p, A) => {
+      let best = null;
+      for (let i = 0; i < p.length; i++) {
+        const a = p[i], e = p[(i + 1) % p.length], L = Math.hypot(e[0] - a[0], e[1] - a[1]); if (L < 1) continue;
+        const u = [(e[0] - a[0]) / L, (e[1] - a[1]) / L], v = [-u[1], u[0]];
+        let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+        for (const q of p) { const du = (q[0] - a[0]) * u[0] + (q[1] - a[1]) * u[1], dv = (q[0] - a[0]) * v[0] + (q[1] - a[1]) * v[1]; u0 = Math.min(u0, du); u1 = Math.max(u1, du); v0 = Math.min(v0, dv); v1 = Math.max(v1, dv); }
+        const ar = (u1 - u0) * (v1 - v0); if (!best || ar < best.ar) best = { ar, a, u, v, u0, u1, v0, v1 };
+      }
+      if (!best || A / best.ar < .82) return null;
+      let { a, u, v, u0, u1, v0, v1 } = best; let lu = u1 - u0, lv = v1 - v0;
+      if (lv > lu) { [u, v] = [v, [-u[0], -u[1]]]; [u0, u1, v0, v1] = [v0, v1, -u1, -u0]; [lu, lv] = [lv, lu]; }
+      const vm = (v0 + v1) / 2, um = (u0 + u1) / 2, o = [a[0] + u[0] * um + v[0] * vm, a[1] + u[1] * um + v[1] * vm];
+      return [o, u, v, lu, lv];
+    };
     for (const b of d.buildings) {
       const p = b.p; if (p.length < 3) continue;
       let area = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) area += (p[j][0] + p[i][0]) * (p[j][1] - p[i][1]); area = area / 2;
@@ -436,23 +489,48 @@ export function buildCity(r) {
       const ch = chunk(p[0][0], p[0][1]), roof = ch.roof;
       const useBrick = big ? false : rnd() < .62, W = useBrick ? ch.brick : ch.plaster;
       const wc = (useBrick ? brickCols : plasterCols)[Math.floor(rnd() * 6) % (useBrick ? 6 : 5)];
+      // benedenverdieping: winkelpui in het centrum, anders deur + raam
+      let cx = 0, cz = 0; for (const q of p) { cx += q[0]; cz += q[1]; } cx /= p.length; cz /= p.length;
+      const gfH = h > 4.5 && !big && A > 30 ? 3.2 : 0, shop = gfH && Math.hypot(cx, cz) < 420 && A > 45 && rnd() < .8;
+      const GF = shop ? ch.shop : ch.house, gfRep = shop ? 12.8 : 6.4;
+      const quad = (B, a, e, y0, y1, u1, v0, v1, col) => {
+        const n = B.n; B.v.push(a[0], y0, a[1], e[0], y0, e[1], e[0], y1, e[1], a[0], y1, a[1]); B.uv.push(0, v0, u1, v0, u1, v1, 0, v1);
+        for (let k = 0; k < 4; k++) B.c.push(col.r, col.g, col.b);
+        if (ccw) B.idx.push(n, n + 2, n + 1, n, n + 3, n + 2); else B.idx.push(n, n + 1, n + 2, n, n + 2, n + 3); B.n += 4;
+      };
       for (let i = 0; i < p.length; i++) {
         const a = p[i], e = p[(i + 1) % p.length], L = Math.hypot(e[0] - a[0], e[1] - a[1]); if (L < .05) continue;
         const sh = .9 + rnd() * .1; tmp.copy(wc).multiplyScalar(sh);
-        const n = W.n; const uL = Math.max(1, Math.round(L / 3.2));
-        W.v.push(a[0], base, a[1], e[0], base, e[1], e[0], top, e[1], a[0], top, a[1]);
-        const v0 = (base - b.y) / 3.1, v1 = (top - b.y) / 3.1;
-        W.uv.push(0, v0, uL, v0, uL, v1, 0, v1);
-        for (let k = 0; k < 4; k++) W.c.push(tmp.r, tmp.g, tmp.b);
-        if (ccw) W.idx.push(n, n + 2, n + 1, n, n + 3, n + 2); else W.idx.push(n, n + 1, n + 2, n, n + 2, n + 3);
-        W.n += 4;
+        const uL = Math.max(1, Math.round(L / 3.2));
+        if (gfH && L > 2.5) {
+          const gc = shop ? tmp2.setScalar(.92 + rnd() * .08) : tmp;
+          quad(GF, a, e, base, b.y + gfH, Math.max(1, Math.round(L / gfRep * (shop ? 4 : 2))) / (shop ? 4 : 2), (base - b.y) / gfH, 1, gc);
+          quad(W, a, e, b.y + gfH, top, uL, 0, (top - b.y - gfH) / 3.1, tmp);
+        } else quad(W, a, e, base, top, uL, (base - b.y) / 3.1, (top - b.y) / 3.1, tmp);
       }
       // dak
       const rc = big ? new THREE.Color(0x3d4a52) : roofCols[Math.floor(rnd() * 4)];
-      let cx = 0, cz = 0; for (const q of p) { cx += q[0]; cz += q[1]; } cx /= p.length; cz /= p.length;
       let minR = 1e9; for (const q of p) minR = Math.min(minR, Math.hypot(q[0] - cx, q[1] - cz));
       const pitched = !b.h && A < 450 && h > 4 && p.length <= 12;
-      if (pitched) {
+      const obb = pitched && gableBox(p, A);
+      if (obb) {
+        // zadeldak: nok evenwijdig aan de straatkant bij smalle rijhuizen, anders in de lengte
+        const [o, u, v, lu, lv] = obb, row = lv < 8.5 && lu / lv > 1.5;
+        const [ra, rb, la, lb] = row ? [v, u, lv, lu] : [u, v, lu, lv]; // nok langs ra
+        const ov = .35, rh = Math.min(5.5, Math.max(1.8, lb / 2 * (row ? .75 : .9)));
+        const P = (s1, s2, y) => [o[0] + ra[0] * (s1 - la / 2) + rb[0] * s2, y, o[1] + ra[1] * (s1 - la / 2) + rb[1] * s2];
+        const c1 = P(-ov, -lb / 2 - ov, top - .25), c2 = P(la + ov, -lb / 2 - ov, top - .25), c3 = P(la + ov, lb / 2 + ov, top - .25), c4 = P(-ov, lb / 2 + ov, top - .25);
+        const r1 = P(-ov, 0, top + rh), r2 = P(la + ov, 0, top + rh);
+        const sl = Math.hypot(lb / 2, rh) / 2;
+        for (const [q1, q2, q3, q4] of [[c1, c2, r2, r1], [c3, c4, r1, r2]]) {
+          const n = roof.n; for (const q of [q1, q2, q3, q4]) { roof.v.push(...q); roof.c.push(rc.r, rc.g, rc.b); } roof.uv.push(0, 0, la / 2, 0, la / 2, sl, 0, sl); roof.n += 4;
+          roof.idx.push(n, n + 1, n + 2, n, n + 2, n + 3, n, n + 2, n + 1, n, n + 3, n + 2);
+        }
+        // puntgevels
+        for (const [q1, q2, q3] of [[P(0, -lb / 2, top), P(0, lb / 2, top), P(0, 0, top + rh - .2)], [P(la, -lb / 2, top), P(la, lb / 2, top), P(la, 0, top + rh - .2)]]) {
+          const n = W.n; W.v.push(...q1, ...q2, ...q3); W.uv.push(0, 0, lb / 3.2, 0, lb / 6.4, .5); for (let k = 0; k < 3; k++) W.c.push(tmp.r, tmp.g, tmp.b); W.idx.push(n, n + 1, n + 2, n, n + 2, n + 1); W.n += 3;
+        }
+      } else if (pitched) {
         const rh = Math.min(5, Math.max(1.5, minR * .8));
         const c0 = roof.n; roof.v.push(cx, top + rh, cz); roof.uv.push(cx / 2, cz / 2); roof.c.push(rc.r, rc.g, rc.b); roof.n++;
         for (const q of p) { roof.v.push(q[0], top, q[1]); roof.uv.push(q[0] / 2, q[1] / 2 + 1); roof.c.push(rc.r, rc.g, rc.b); roof.n++; }
@@ -467,13 +545,13 @@ export function buildCity(r) {
     const mk = (o, map) => {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(o.v, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(o.c, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(o.uv, 2)); g.setIndex(o.idx); g.computeVertexNormals();
-      const mat = map === brickTex ? facadeMats.brick : map === plasterTex ? facadeMats.plaster : new THREE.MeshLambertMaterial({ vertexColors: true, map, side: THREE.DoubleSide });
+      const mat = map === brickTex ? facadeMats.brick : map === plasterTex ? facadeMats.plaster : map === shopTex ? facadeMats.shop : map === houseTex ? facadeMats.house : new THREE.MeshLambertMaterial({ vertexColors: true, map, side: THREE.DoubleSide });
       const m = new THREE.Mesh(g, mat); m.castShadow = true; m.receiveShadow = true; return m;
     };
     w.userData.chunks = [];
     for (const c of chunks.values()) {
       const g = new THREE.Group(); g.userData.c = [c.cx, c.cz];
-      for (const [o, map] of [[c.brick, brickTex], [c.plaster, plasterTex], [c.roof, roofTex]]) if (o.n) g.add(mk(o, map));
+      for (const [o, map] of [[c.brick, brickTex], [c.plaster, plasterTex], [c.roof, roofTex], [c.shop, shopTex], [c.house, houseTex]]) if (o.n) g.add(mk(o, map));
       w.add(g); w.userData.chunks.push(g);
     }
   }
