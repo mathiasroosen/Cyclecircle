@@ -103,3 +103,7 @@ input,select{font:16px Inter,sans-serif;color:var(--ink);background:#08131c;bord
 @media(max-width:820px){#top .x{display:none}#top>div{padding:0 10px}#music{max-width:92vw;left:calc(12px + var(--sl));right:auto;bottom:calc(150px + var(--sb))}}
 @media(max-height:560px){#mini{display:none}#pw .row2 b{font-size:28px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+#score{position:fixed;left:50%;transform:translateX(-50%);top:calc(124px + var(--st));padding:7px 16px;font:700 18px "Barlow Condensed",sans-serif;letter-spacing:.02em;display:none;white-space:nowrap;background:linear-gradient(90deg,rgba(255,212,0,.92),rgba(10,61,145,.92));color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.6)}
+#score.show{display:block}
+#draft{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(150px + var(--sb));padding:6px 14px;font-size:13px;display:none;white-space:nowrap}
+#draft.show{display:block}

@@ -4,28 +4,41 @@ import { $, fmt, log, toast, setChip, store, live, cfg, estPower } from './state
 import { bt, connectBike, connectHR, sendGrade, demoTick, setDemoTarget } from './ble.js';
 import { ROUTES, procRoute, cityRoute, at, gradeAt, idxAt } from './route.js';
 import { renderer, scene, cam, sun, followSun, clearWorld, buildProcWorld, buildCity, buildRider, animRider } from './world.js';
+import * as W from './world.js';
+import { buildStadium, updateStadium, stadiumDist, hasStadium, tickMatch, scoreText, match, audio } from './stayen.js';
 import { spLogin, spLogout, spHandleRedirect, spPoll, spToggle, spNext, spPrev, spPlaylists, spConnected } from './spotify.js';
 
 let googleMod = null; // wordt pas geladen als je Google 3D kiest
 const WORLDS = [
-  { id: 3, name: 'Sint-Truiden', info: 'Eigen 3D-stad · 6 km · vlak' },
-  { id: 4, name: 'Sint-Truiden Google 3D', info: 'Fotorealistisch · eigen sleutel nodig' },
+  { id: 3, name: 'Sint-Truiden', info: 'Eigen 3D-stad · 7 km · langs Stayen', file: 'sinttruiden.json' },
+  { id: 4, name: 'Sint-Truiden Google 3D', info: 'Fotorealistisch · 7 km · langs Stayen', file: 'sinttruiden.json', google: true },
+  { id: 5, name: 'Haspengouw-rit', info: 'Eigen 3D · 45 km · Borgloon, Heers, Gingelom', file: 'haspengouw.json' },
+  { id: 6, name: 'Haspengouw Google 3D', info: 'Fotorealistisch · 45 km · tot 10% klimmen', file: 'haspengouw.json', google: true },
   ...ROUTES.map((r, i) => ({ id: i, name: r.name, info: ['Glooiend · 8 km', 'Vlak · 6 km', 'Bergen · 10 km'][i] })),
 ];
 
 let route = null, dist = 0, speed = 0, pedal = 0, camYaw = null, riding = false, elapsed = 0, rideStart = 0, climb = 0, lastY = null;
 let energy = 0, gOff = null, gOffT = 0;
 const rider = buildRider(); scene.add(rider);
+// Meerijders (pace partners) met vast vermogen per kg
+const BOTS = [{ name: 'Kanarie', wkg: 2.2, c: 0xffd400, c2: 0x0a3d91 }, { name: 'Haspengouwer', wkg: 2.8, c: 0xd7263d, c2: 0xffffff }, { name: 'Borgloonse Bergkoning', wkg: 3.5, c: 0x1b1b1b, c2: 0xffd400 }];
+function nameTag(text) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64; const x = c.getContext('2d');
+  x.fillStyle = 'rgba(9,17,25,.75)'; x.beginPath(); x.roundRect(4, 8, 248, 48, 24); x.fill(); x.fillStyle = '#fff'; x.font = '600 24px Inter,sans-serif'; x.textAlign = 'center'; x.fillText(text, 128, 41);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true })); s.scale.set(2.6, .65, 1); s.position.y = 2.2; s.renderOrder = 5; return s;
+}
+let botsOn = store.get('bots', true);
+const bots = BOTS.map(b => { const m = buildRider(b.c, b.c2); m.add(nameTag(b.name + ' · ' + String(b.wkg).replace('.', ',') + ' W/kg')); scene.add(m); return { ...b, mesh: m, dist: 25, speed: 0, ped: Math.random() * 6, ph: Math.random() * 100 }; });
 
 /* ---------- wereld laden ---------- */
-let cityData = null;
-async function loadCity() {
-  if (cityData) return cityData;
-  const res = await fetch('sinttruiden.json'); if (!res.ok) throw new Error('kaartdata niet gevonden (' + res.status + ')');
-  const total = +res.headers.get('Content-Length') || 1150000; const rd = res.body.getReader(); let got = 0; const chunks = [];
-  for (; ;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); got += value.length; showLoad('Sint-Truiden laden… ' + Math.min(99, Math.round(got / total * 100)) + '%'); }
+const cityData = {};
+async function loadCity(file) {
+  if (cityData[file]) return cityData[file];
+  const res = await fetch(file); if (!res.ok) throw new Error('kaartdata niet gevonden (' + res.status + ')');
+  const total = +res.headers.get('Content-Length') || 1500000; const rd = res.body.getReader(); let got = 0; const chunks = [];
+  for (; ;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); got += value.length; showLoad('Kaart laden… ' + Math.min(99, Math.round(got / total * 100)) + '%'); }
   const buf = new Uint8Array(got); let o = 0; for (const c of chunks) { buf.set(c, o); o += c.length; }
-  return cityData = JSON.parse(new TextDecoder().decode(buf));
+  return cityData[file] = JSON.parse(new TextDecoder().decode(buf));
 }
 function showLoad(t) { const el = $('load'); if (t) { el.textContent = t; el.classList.add('show'); } else el.classList.remove('show'); }
 const tick = () => new Promise(r => setTimeout(r, 30));
@@ -35,9 +48,10 @@ async function setWorld(id) {
   if (googleMod) googleMod.stopGoogle(scene);
   sun.castShadow = renderer.shadowMap.enabled;
   try {
-    if (id === 3 || id === 4) {
-      const d = await loadCity();
-      if (id === 4) {
+    const wd = WORLDS.find(w => w.id === id);
+    if (wd && wd.file) {
+      const d = await loadCity(wd.file);
+      if (wd.google) {
         if (!cfg.gkey) { toast('Vul eerst je Google-sleutel in bij Wereld.', 6000); return setWorld(3); }
         showLoad('Google 3D laden…'); await tick();
         googleMod = googleMod || await import('./google.js');
@@ -47,14 +61,15 @@ async function setWorld(id) {
         route = cityRoute({ ...d, pts: d.pts.map((p, i) => [pts[i][0], pts[i][1], p[2]]) });
         route.google = true; route.groundAt = () => null; sun.castShadow = false; gOff = null;
         scene.fog.near = 600; scene.fog.far = 6000;
+        buildStadium(W.world, route, true);
       } else {
         showLoad('Stad opbouwen…'); await tick();
-        route = cityRoute(d); buildCity(route);
+        route = cityRoute(d); buildCity(route); buildStadium(W.world, route, false);
       }
-      $('credit').textContent = id === 4 ? 'Google' : d.credit;
+      $('credit').textContent = wd.google ? 'Google' : d.credit;
     } else {
       showLoad('Parcours opbouwen…'); await tick();
-      route = procRoute(id); buildProcWorld(route); $('credit').textContent = '';
+      route = procRoute(id); buildProcWorld(route); buildStadium(W.world, route, false); $('credit').textContent = '';
     }
   } catch (e) {
     log('Wereld laden mislukt: ' + e.message); toast('Wereld laden mislukt: ' + e.message, 8000);
@@ -62,17 +77,22 @@ async function setWorld(id) {
   }
   showLoad('');
   dist = rideStart = route.start || 0; speed = 0; camYaw = null; lastY = null; climb = 0; elapsed = 0; energy = 0;
+  bots.forEach((b, i) => { b.dist = dist + 25 + i * 30; b.speed = 0; });
   $('street').classList.toggle('show', !!route.names);
   drawProfileBase(); drawMiniBase();
 }
 
 /* ---------- fysica ---------- */
+function step(P, sp, d, m, cda, dt) {
+  const g = gradeAt(route, d), G = 9.81, crr = .0045, rho = 1.2, th = Math.atan(g), v = Math.max(sp, .6);
+  const F = P / v - .5 * rho * cda * sp * sp - m * G * (crr * Math.cos(th) + Math.sin(th));
+  sp = Math.max(0, sp + F / (m + 1.5) * dt); if (P < 1 && sp < .3) sp = 0; return sp;
+}
+let drafting = false;
 function physics(dt) {
-  const P = live.power, g = gradeAt(route, dist), m = cfg.weight + cfg.bike, G = 9.81, crr = .0045, cda = .32, rho = 1.2;
-  const th = Math.atan(g), v = Math.max(speed, .6);
-  const F = P / v - .5 * rho * cda * speed * speed - m * G * (crr * Math.cos(th) + Math.sin(th));
-  speed = Math.max(0, speed + F / (m + 1.5) * dt);
-  if (P < 1 && speed < .3) speed = 0;
+  const P = live.power;
+  drafting = bots.some(b => { const gap = b.dist - dist; return gap > .8 && gap < 7; });
+  speed = step(P, speed, dist, cfg.weight + cfg.bike, drafting ? .22 : .32, dt);
   dist += speed * dt; energy += P * dt;
   const y = at(route, dist).y; if (lastY != null && y > lastY) climb += y - lastY; lastY = y;
 }
@@ -94,6 +114,7 @@ function updateHUD() {
   $('vT').textContent = (hh ? hh + ':' + String(mm).padStart(2, '0') : mm) + ':' + String(ss).padStart(2, '0');
   $('vD').textContent = fmt(Math.max(0, dist - rideStart) / 1000, 2);
   $('vUp').textContent = Math.round(climb);
+  $('draft').classList.toggle('show', riding && drafting);
   const g = gradeAt(route, dist) * 100;
   $('vG').textContent = fmt(g, 1); $('grade').style.background = gradeColor(g);
   if (route.names) $('street').textContent = route.names[idxAt(route, dist)] || route.name;
@@ -151,6 +172,17 @@ function frame(now) {
   if (!live.demo && now - live.cadAt > 4000) { live.cadence = 0; if (!live.hasPower) live.power = 0; }
   if (!live.demo && live.hasPower && now - live.powerAt > 4000) live.power = 0;
   if (riding) { physics(dt); elapsed += dt; }
+  // meerijders
+  for (const b of bots) {
+    b.mesh.visible = botsOn;
+    if (!botsOn) continue;
+    if (riding) { const P = b.wkg * 72 * (1 + Math.sin((t + b.ph) * .2) * .06); b.speed = step(P, b.speed, b.dist, 82, .32, dt); b.dist += b.speed * dt; }
+    if (b.dist - dist > route.len / 2) b.dist -= route.len; if (dist - b.dist > route.len / 2) b.dist += route.len;
+    const ba = at(route, b.dist), bb = at(route, b.dist + 4), byaw = Math.atan2(bb.x - ba.x, bb.z - ba.z);
+    b.mesh.position.set(ba.x + Math.cos(byaw) * .9, ba.y + (route.google ? (gOff ?? 0) : 0) + .18, ba.z - Math.sin(byaw) * .9);
+    E.set(-Math.atan(gradeAt(route, b.dist)), byaw, 0, 'YXZ'); b.mesh.quaternion.setFromEuler(E);
+    b.ped += (riding ? (82 + b.wkg * 3) / 60 : 0) * 6.283 * dt; animRider(b.mesh, b.ped, b.speed / .35 * dt);
+  }
 
   // renner
   const a = at(route, dist), b = at(route, dist + 4), yaw = Math.atan2(b.x - a.x, b.z - a.z), g = gradeAt(route, dist);
@@ -173,6 +205,13 @@ function frame(now) {
   cam.position.set(a.x - Math.sin(camYaw) * cd, Math.max(back.y, a.y) + (y - a.y) + ch, a.z - Math.cos(camYaw) * cd);
   const ahead = at(route, dist + 14); cam.lookAt(ahead.x, ahead.y + (y - a.y) + 1.1, ahead.z);
   followSun(rider.position);
+  // matchdag op Stayen
+  if (hasStadium()) {
+    const sd = stadiumDist(rider.position), near = Math.max(0, Math.min(1, (800 - sd) / 600));
+    tickMatch(t, near > .2); audio.update(near, t);
+    if (sd < 1500) updateStadium(t, dt, rider.position, match.excite, route.google ? googleMod.googleGround : null);
+    const sc = $('score'); sc.classList.toggle('show', near > 0); if (near > 0 && now - uiT > 240) sc.textContent = scoreText();
+  } else $('score').classList.remove('show');
   if (route.google) googleMod.updateGoogle(cam, renderer);
   renderer.render(scene, cam);
 
@@ -186,6 +225,7 @@ let wl = null; async function wake() { try { if (!wl && navigator.wakeLock) { wl
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && riding) wake(); });
 
 $('bPause').onclick = () => setRiding(!riding);
+document.addEventListener('pointerdown', () => audio.unlock(), { once: false, passive: true });
 $('bMenu').onclick = () => $('dlg').showModal();
 $('cClose').onclick = () => $('dlg').close();
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
@@ -207,6 +247,8 @@ function renderWorlds() {
 $('iKey').value = cfg.gkey; $('iKey').onchange = e => { cfg.gkey = e.target.value.trim(); store.set('gkey', cfg.gkey); };
 $('iW').value = cfg.weight; $('iW').onchange = e => { cfg.weight = Math.min(150, Math.max(35, +e.target.value || 76)); store.set('weight', cfg.weight); };
 $('iLvl').value = cfg.lvl; $('iLvl').onchange = e => { cfg.lvl = Math.min(10, Math.max(1, +e.target.value || 5)); store.set('lvl', cfg.lvl); };
+$('iSnd').checked = store.get('snd', true); audio.enabled = $('iSnd').checked; $('iSnd').onchange = e => { audio.enabled = e.target.checked; store.set('snd', e.target.checked); };
+$('iBots').checked = botsOn; $('iBots').onchange = e => { botsOn = e.target.checked; store.set('bots', botsOn); };
 $('iSim').checked = cfg.sim; $('iSim').onchange = e => { cfg.sim = e.target.checked; store.set('sim', cfg.sim); };
 $('iQ').value = cfg.quality; $('iQ').onchange = e => { store.set('quality', e.target.value); location.reload(); };
 $('cFull').onclick = async () => { try { document.fullscreenElement ? await document.exitFullscreen() : await document.documentElement.requestFullscreen(); } catch (e) { toast('Volledig scherm is hier niet toegestaan.', 2500); } };

@@ -124,16 +124,16 @@ function ribbon(r, W, lift, tex, uScale = 12) {
   m.receiveShadow = true; return m;
 }
 // Stoep met boordsteen aan beide kanten van het parcours
-function sidewalks(r, W, wide, lift) {
+function sidewalks(r, W, wide, lift, wideAt) {
   const v = [], uv = [], idx = []; let n = 0;
   for (const side of [1, -1]) {
     for (let i = 0; i <= r.N; i++) {
       const p = r.pts[i % r.N], q = r.pts[(i + 1) % r.N], o = r.pts[(i - 1 + r.N) % r.N];
       const dx = q[0] - o[0], dz = q[1] - o[1], l = Math.hypot(dx, dz) || 1, nx = -dz / l * side, nz = dx / l * side, y = r.h[i % r.N] + lift;
-      const u = r.s[i] / 2.5;
+      const u = r.s[i] / 2.5; const wd = wideAt ? wideAt(i % r.N) : wide;
       // kant (verticaal), bovenkant binnen, bovenkant buiten
-      v.push(p[0] + nx * W, y - .15, p[1] + nz * W, p[0] + nx * W, y, p[1] + nz * W, p[0] + nx * (W + wide), y, p[1] + nz * (W + wide));
-      uv.push(u, 0, u, .06, u, wide / 2.5);
+      const yc = wd > .1 ? y : y - .15; v.push(p[0] + nx * W, y - .15, p[1] + nz * W, p[0] + nx * W, yc, p[1] + nz * W, p[0] + nx * (W + wd), yc, p[1] + nz * (W + wd));
+      uv.push(u, 0, u, .06, u, wd / 2.5);
       if (i < r.N) { const a = n; const s = side > 0; const t = (x, y, z) => s ? idx.push(x, y, z) : idx.push(x, z, y); t(a, a + 3, a + 1); t(a + 1, a + 3, a + 4); t(a + 1, a + 4, a + 2); t(a + 2, a + 4, a + 5); }
       n += 3;
     }
@@ -234,10 +234,10 @@ export function buildCity(r) {
   const urban = new Set(); for (const k of built) { const [a, b] = k.split(',').map(Number); urban.add(Math.floor(a * CB / 20) + ',' + Math.floor(b * CB / 20)); }
 
   // Terrein, plat onder het parcours
-  const H = G.h.slice();
+  const H = G.h.slice(), fIn = Math.max(12, G.s * .8), fRamp = Math.max(28, G.s * 1.6);
   for (let j = 0; j < G.nz; j++) for (let i = 0; i < G.nx; i++) {
-    const x = G.x0 + i * G.s, z = G.z0 + j * G.s; const [q, bi] = r.nearest(x, z, 40);
-    if (bi >= 0) { const t = Math.min(1, Math.max(0, (q - 12) / 28)); H[j * G.nx + i] = r.h[bi] - .35 + (H[j * G.nx + i] - r.h[bi] + .35) * t; }
+    const x = G.x0 + i * G.s, z = G.z0 + j * G.s; const [q, bi] = r.nearest(x, z, fIn + fRamp);
+    if (bi >= 0) { const t = Math.min(1, Math.max(0, (q - fIn) / fRamp)); H[j * G.nx + i] = r.h[bi] - .35 + (H[j * G.nx + i] - r.h[bi] + .35) * t; }
   }
   const th = (x, z) => {
     const fx = Math.min(G.nx - 1.001, Math.max(0, (x - G.x0) / G.s)), fz = Math.min(G.nz - 1.001, Math.max(0, (z - G.z0) / G.s));
@@ -282,7 +282,9 @@ export function buildCity(r) {
     m.receiveShadow = true; w.add(m);
   }
   // Parcours + stoepen
-  w.add(ribbon(r, 3.6, .18, roadTex), sidewalks(r, 3.6, 2.2, .18));
+  const urbanAt = (x, z) => { const ci = Math.floor(x / 20), cj = Math.floor(z / 20); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (urban.has((ci + a) + ',' + (cj + b))) return true; return false; };
+  const raw = r.pts.map(p => urbanAt(p[0], p[1]) ? 1 : 0), um = raw.map((_, i) => { let m = 0; for (let k = -6; k <= 6; k++) m = Math.max(m, raw[(i + k + r.N) % r.N]); return m; });
+  w.add(ribbon(r, 3.6, .18, roadTex), sidewalks(r, 3.6, 2.2, .18, i => um[i] ? 2.2 : 0));
 
   // Gebouwen: gevels met ramen, schuine daken bij kleine panden
   {
@@ -337,7 +339,7 @@ export function buildCity(r) {
     w.add(mk(walls.brick, brickTex), mk(walls.plaster, plasterTex), mk(roof, roofTex));
   }
   // Straatbomen en lantaarnpalen langs het parcours, plus bomen in open groen
-  const trees = treeSet(2600), lp = lamps(400);
+  const trees = treeSet(9000), lp = lamps(1200);
   for (let s = 0, k = 0; s < r.len; s += 16, k++) {
     const i = Math.floor(s / r.len * r.N), p = r.pts[i], q = r.pts[(i + 2) % r.N], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
     const nx = -(q[1] - p[1]) / l, nz = (q[0] - p[0]) / l;
@@ -345,7 +347,17 @@ export function buildCity(r) {
       const off = 3.6 + 1.6, x = p[0] + nx * off * side, z = p[1] + nz * off * side;
       if (isBuilt(x + nx * side * 2, z + nz * side * 2) || isBuilt(x, z)) continue;
       if ((k + (side > 0 ? 0 : 1)) % 2 === 0) trees.add(x + nx * side * 1.4, r.h[i], z + nz * side * 1.4, .75 + rnd() * .35);
-      else if (k % 2 === 1) lp.add(x, r.h[i], z, Math.atan2(-nx * side, -nz * side));
+      else if (k % 2 === 1 && um[i]) lp.add(x, r.h[i], z, Math.atan2(-nx * side, -nz * side));
+    }
+  }
+  for (const l of (d.landuse || [])) {
+    if (!/orchard|forest|park/.test(l.c)) continue;
+    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const q of l.p) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); z0 = Math.min(z0, q[1]); z1 = Math.max(z1, q[1]); }
+    const sp = l.c === 'orchard' ? 6 : 9, sc = l.c === 'orchard' ? .45 : .9; let k = 0;
+    for (let x = x0 + sp / 2; x < x1 && k < 250; x += sp) for (let z = z0 + sp / 2; z < z1 && k < 250; z += sp * (l.c === 'orchard' ? .7 : 1)) {
+      const jx = l.c === 'orchard' ? 0 : (rnd() - .5) * sp, jz = l.c === 'orchard' ? 0 : (rnd() - .5) * sp;
+      if (!pip(x + jx, z + jz, l.p) || isBuilt(x + jx, z + jz) || r.nearest(x + jx, z + jz, 12)[0] < 7) continue;
+      trees.add(x + jx, th(x + jx, z + jz), z + jz, sc * (.85 + rnd() * .3)); k++;
     }
   }
   for (let t = 0; t < 30000 && trees.meshes[0].count < 2600; t++) {
@@ -359,11 +371,11 @@ export function buildCity(r) {
 }
 
 /* ---------- renner ---------- */
-export function buildRider() {
+export function buildRider(jc = 0x0c8fd6, jc2 = 0xffffff) {
   const g = new THREE.Group();
   const M = c => new THREE.MeshLambertMaterial({ color: c });
   const tire = M(0x15171a), rim = M(0x2b2f35), frame = new THREE.MeshPhongMaterial({ color: 0xff6a13, shininess: 60 }), dark = M(0x1d2127);
-  const jersey = M(0x0c8fd6), jersey2 = M(0xffffff), shorts = M(0x15181c), skin = M(0xd9a27c), shoe = M(0xf2f2f2);
+  const jersey = M(jc), jersey2 = M(jc2), shorts = M(0x15181c), skin = M(0xd9a27c), shoe = M(0xf2f2f2);
   const bar = (a, b, mat, r = .022) => {
     const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b), l = va.distanceTo(vb);
     const c = new THREE.Mesh(new THREE.CylinderGeometry(r, r, l, 8), mat);

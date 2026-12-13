@@ -14,8 +14,13 @@ const ray = new THREE.Raycaster(); ray.firstHitOnly = true;
 const DOWN = new THREE.Vector3(0, -1, 0);
 
 export function startGoogle(scene, cam, renderer, key, route) {
-  stopGoogle(scene);
-  const tiles = new TilesRenderer();
+  // Eén tegelset per sessie hergebruiken: elke nieuwe set kost een root-aanvraag (dagquotum)
+  let tiles = google.tiles;
+  if (tiles) {
+    scene.add(tiles.group); google.active = true; tiles.setCamera(cam);
+    return mapRoute(route);
+  }
+  tiles = new TilesRenderer();
   tiles.registerPlugin(new GoogleCloudAuthPlugin({ apiToken: key, autoRefreshToken: true }));
   const draco = new DRACOLoader().setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/libs/draco/gltf/');
   tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
@@ -38,27 +43,29 @@ export function startGoogle(scene, cam, renderer, key, route) {
   tiles.addEventListener('load-error', e => log('Google-tegel fout: ' + (e.error && e.error.message)));
   google.tiles = tiles; google.active = true; google.toLocal = toLocal;
 
-  // Parcourspunten exact omzetten naar het Google-assenstelsel
-  const v = new THREE.Vector3();
-  const pts = route.pts.map(([x, z]) => {
+  return mapRoute(route);
+}
+
+// Parcourspunten exact omzetten naar het Google-assenstelsel
+function mapRoute(route) {
+  const v = new THREE.Vector3(), tiles = google.tiles, toLocal = google.toLocal;
+  google.offset = null;
+  return route.pts.map(([x, z]) => {
     const lon = x / KX + LON0, lat = -z / KZ + LAT0;
     tiles.ellipsoid.getCartographicToPosition(lat * D2R, lon * D2R, 0, v);
     v.applyMatrix4(toLocal);
     return [v.x, v.z];
   });
-  google.offset = null;
-  return pts;
 }
 
 export function stopGoogle(scene) {
   if (!google.tiles) return;
   scene.remove(google.tiles.group);
-  google.tiles.dispose();
-  google.tiles = null; google.active = false;
+  google.active = false;
 }
 
 export function updateGoogle(cam, renderer) {
-  if (!google.tiles) return;
+  if (!google.active) return;
   cam.updateMatrixWorld();
   google.tiles.setResolutionFromRenderer(cam, renderer);
   google.tiles.update();
@@ -66,7 +73,7 @@ export function updateGoogle(cam, renderer) {
 
 // Hoogte van de echte grond onder (x, z), of null als er nog geen tegel is
 export function googleGround(x, z) {
-  if (!google.tiles) return null;
+  if (!google.active) return null;
   ray.set(new THREE.Vector3(x, 2000, z), DOWN);
   const hit = ray.intersectObject(google.tiles.group, true)[0];
   return hit ? hit.point.y : null;
