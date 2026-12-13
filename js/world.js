@@ -605,9 +605,13 @@ export function buildRider(jc = 0x0c8fd6, jc2 = 0xffffff, frameCol = 0xff6a13) {
     mesh(G.helm, Sm(0xffffff, .35, 0, { map: helmetTex(jc) })), mesh(G.glasses, RM.lens));
   const legs = [];
   for (const sd of [1, -1]) { const thigh = mesh(G.thigh, black), shin = mesh(G.shin, RM.shin), foot = mesh(G.foot, RM.shoe); g.add(thigh, shin, foot); legs.push({ sd, thigh, shin, foot }); }
-  g.userData = { wf, wr, legs, crank, lean: 0, pyaw: null };
+  // zachte schaduwvlek onder de fiets (voor Google 3D, waar geen echte schaduw valt)
+  const blob = new THREE.Mesh(BLOB_G, BLOB_M); blob.position.y = .02; blob.renderOrder = 1; blob.visible = false; g.add(blob);
+  g.userData = { wf, wr, legs, crank, lean: 0, pyaw: null, blob };
   return g;
 }
+const BLOB_G = new THREE.PlaneGeometry(1.1, 2.3).rotateX(-Math.PI / 2);
+const BLOB_M = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, opacity: .55, map: canvasTex(64, 128, (x, w, h) => { const g = x.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2); g.addColorStop(0, 'rgba(0,0,0,.85)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.setTransform(1, 0, 0, 2, 0, 0); x.fillStyle = g; x.fillRect(0, 0, w, h / 2); }, false) });
 const RM = {
   tire: new THREE.MeshLambertMaterial({ color: 0x131416 }), rim: Sm(0x1b1d21, .35, .3), dark: Sm(0x1c1f24, .5, .2), alu: Sm(0x9aa0a8, .3, .8),
   lens: Sm(0x101418, .08, .6, { envMapIntensity: 1.6 }), shin: new THREE.MeshLambertMaterial({ map: shinTex }), shoe: Sm(0xf4f4f4, .4, 0),

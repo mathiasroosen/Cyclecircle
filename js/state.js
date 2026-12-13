@@ -44,7 +44,8 @@ export const cfg = {
   erg: store.get('erg', true),          // slimme trainer volgt doelvermogen
   bike: 10,                             // fiets (kg)
   lvl: store.get('lvl', 5),
-  route: store.get('route', 3),
+  // Google 3D is de standaardwereld (eenmalig omgezet op 13/12/2026)
+  route: store.get('g3d', false) ? store.get('route', 4) : (store.set('g3d', true), store.set('route', 4), 4),
   sim: store.get('sim', false),
   // Sleutel van project cyclecircle-517616: alleen Map Tiles API en alleen op mathiasroosen.github.io
   gkey: store.get('gkey', '') || 'AIzaSyC9hJReufeAkkzH4WHdiMuXmM9ex1rVVHI',

@@ -18,9 +18,19 @@ import { fixtures, liveMatch, fixtureText } from './matchday.js';
 import { spLogin, spLogout, spHandleRedirect, spPoll, spToggle, spNext, spPrev, spPlaylists, spConnected } from './spotify.js';
 
 let googleMod = null; // wordt pas geladen als je Google 3D kiest
+const OWN = { 4: 3, 6: 5, 8: 7, 10: 9 };
+async function loadGoogle() {
+  const m = await import('./google.js');
+  m.google.onFail = err => {
+    if (m.google.failed) return; m.google.failed = true;
+    const own = OWN[cfg.route]; toast('Google 3D laadt niet (' + ((err && err.message) || 'geen verbinding') + '). Je rijdt verder in de eigen 3D-wereld.', 7000);
+    if (own != null) setWorld(own);
+  };
+  return m;
+}
 const WORLDS = [
-  { id: 3, name: 'Sint-Truiden', info: 'Eigen 3D-stad · 7 km · langs Stayen', file: 'sinttruiden.json' },
   { id: 4, name: 'Sint-Truiden Google 3D', info: 'Fotorealistisch · 7 km · langs Stayen', file: 'sinttruiden.json', google: true },
+  { id: 3, name: 'Sint-Truiden', info: 'Eigen 3D-stad · 7 km · langs Stayen', file: 'sinttruiden.json' },
   { id: 5, name: 'Haspengouw-rit', info: 'Eigen 3D · 45 km · Borgloon, Heers, Gingelom', file: 'haspengouw.json' },
   { id: 6, name: 'Haspengouw Google 3D', info: 'Fotorealistisch · 45 km · tot 10% klimmen', file: 'haspengouw.json', google: true },
   { id: 9, name: 'Tongeren-rit', info: 'Eigen 3D · 50 km · via Borgloon naar Tongeren', file: 'tongeren.json' },
@@ -78,9 +88,9 @@ async function setWorld(id) {
       const d = await loadCity(wd.file); let net, coords = null;
       if (wd.google) {
         showLoad('Google 3D laden…'); await tick();
-        googleMod = googleMod || await import('./google.js');
+        googleMod = googleMod || await loadGoogle();
         clearWorld();
-        const flat = googleMod.startGoogle(scene, cam, renderer, cfg.gkey, netRoute(d));
+        const flat = googleMod.startGoogle(scene, cam, renderer, cfg.gkey, netRoute(d), cfg.quality);
         coords = []; let k = 0; for (const e of d.edges) { coords.push(e.p.map(() => flat[k++])); }
         net = netRoute(d, coords); sun.castShadow = false; gOff = null; scene.fog.near = 600; scene.fog.far = 6000;
         buildStadium(W.world, net, true);
@@ -98,10 +108,10 @@ async function setWorld(id) {
       if (wd.google) {
         if (!cfg.gkey) { toast('Vul eerst je Google-sleutel in bij Wereld.', 6000); return setWorld(3); }
         showLoad('Google 3D laden…'); await tick();
-        googleMod = googleMod || await import('./google.js');
+        googleMod = googleMod || await loadGoogle();
         clearWorld();
         const base = cityRoute(d);
-        const pts = googleMod.startGoogle(scene, cam, renderer, cfg.gkey, base);
+        const pts = googleMod.startGoogle(scene, cam, renderer, cfg.gkey, base, cfg.quality);
         route = cityRoute({ ...d, pts: d.pts.map((p, i) => [pts[i][0], pts[i][1], p[2]]) });
         route.google = true; route.groundAt = () => null; sun.castShadow = false; gOff = null;
         scene.fog.near = 600; scene.fog.far = 6000;
@@ -168,7 +178,7 @@ function updateHUD() {
   $('draft').classList.toggle('show', riding && drafting);
   if (free) showTurns();
   const g = gradeAt(route, dist) * 100;
-  $('vG').textContent = fmt(g, 1); $('grade').style.background = gradeColor(g);
+  $('vG').textContent = (g > 0 ? '+' : '') + fmt(g, 1); $('grade').style.background = pColor(g);
   if (route.names) $('street').textContent = route.names[idxAt(route, dist)] || route.name;
 }
 
@@ -201,28 +211,58 @@ function prepCanvas(c) { const w = c.clientWidth, h = c.clientHeight, dpr = Math
 function drawProfileBase() {
   if (!route || !prof.clientWidth) return;
   const { w, h, dpr } = prepCanvas(prof);
-  const lo = Math.min(...route.h), hi = Math.max(...route.h) + .001, pad = 8;
-  const Y = y => h - pad - (y - lo) / (hi - lo) * (h - 2 * pad - 16);
-  const pts = []; for (let i = 0; i <= 300; i++) { const a = at(route, i / 300 * route.len); pts.push([i / 300 * w, Y(a.y)]); }
+  const lo = Math.min(...route.h), hi = Math.max(...route.h) + .001, top = 30, bot = h - 10;
+  const Y = y => bot - (y - lo) / (hi - lo) * (bot - top) * (hi - lo < 25 ? (hi - lo) / 25 : 1);
+  const N = 500, pts = []; for (let i = 0; i <= N; i++) { const d = i / N * route.len; pts.push([i / N * w, Y(at(route, d).y), gradeAt(route, d) * 100]); }
   profB = { w, h, dpr, Y, pts, lo, hi };
+}
+const pColor = g => g < -2 ? '#46a8ff' : g < 2 ? '#ffe14a' : g < 4.5 ? '#ffb21a' : g < 7.5 ? '#ff7a1a' : '#ef3b4f';
+function pin(x, px, py, col, me, label) {
+  x.save(); x.translate(Math.max(15, Math.min(x.canvas.clientWidth - 15, px)), py);
+  x.strokeStyle = me ? '#fff' : 'rgba(255,255,255,.7)'; x.lineWidth = 2; x.beginPath(); x.moveTo(0, 0); x.lineTo(0, -12); x.stroke();
+  const r = me ? 13 : 10; x.fillStyle = col; x.beginPath(); x.arc(0, -12 - r, r, Math.PI * .25, Math.PI * .75, true); x.lineTo(0, -10); x.closePath(); x.fill();
+  x.strokeStyle = 'rgba(0,0,0,.35)'; x.lineWidth = 1; x.stroke();
+  // helmpje
+  x.fillStyle = '#fff'; x.beginPath(); x.arc(0, -12 - r + 2, r * .55, Math.PI, 0); x.fill(); x.fillStyle = col; x.fillRect(-r * .55, -12 - r + 1, r * 1.1, 2);
+  if (label) { x.fillStyle = '#111'; x.font = '700 10px Inter,sans-serif'; x.textAlign = 'center'; x.fillText(label, 0, -12 - r + 9); }
+  x.restore();
 }
 function drawProfile() {
   if (!profB) return; const { w, h, dpr, pts } = profB; const x = prof.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
-  const d = ((dist % route.len) + route.len) % route.len, px = d / route.len * w;
-  const path = () => { x.beginPath(); x.moveTo(0, h); pts.forEach(p => x.lineTo(p[0], p[1])); x.lineTo(w, h); x.closePath(); };
-  path(); x.fillStyle = 'rgba(255,255,255,.14)'; x.fill();
-  x.save(); x.beginPath(); x.rect(0, 0, px, h); x.clip(); path(); const gr = x.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(255,106,19,.9)'); gr.addColorStop(1, 'rgba(255,106,19,.25)'); x.fillStyle = gr; x.fill(); x.restore();
-  if (!free && game.segs.length) for (const s of game.segs) {
-    const a0 = (((route.start || 0) + s.a) % route.len) / route.len * w, a1 = a0 + (s.b - s.a) / route.len * w;
-    x.fillStyle = s.kind === 'klim' ? 'rgba(220,40,50,.85)' : 'rgba(60,200,90,.85)'; x.fillRect(a0, h - 5, Math.max(2, Math.min(a1, w) - a0), 5);
-    if (a1 > w) x.fillRect(0, h - 5, a1 - w, 5);
+  const L = route.len, d = ((dist % L) + L) % L, px = d / L * w, bot = h - 4;
+  // schaduwvlak onder het profiel
+  x.fillStyle = 'rgba(0,0,0,.28)'; x.beginPath(); x.moveTo(0, bot); pts.forEach(p => x.lineTo(p[0], p[1])); x.lineTo(w, bot); x.closePath(); x.fill();
+  // lijn in hellingskleuren, gereden stuk gedempt
+  x.lineWidth = 6; x.lineCap = 'round';
+  for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i]; x.globalAlpha = b[0] <= px && !free ? .55 : 1; x.strokeStyle = pColor(b[2]); x.beginPath(); x.moveTo(a[0], a[1]); x.lineTo(b[0], b[1]); x.stroke(); }
+  x.globalAlpha = 1;
+  // segmenten als dunne lijn onder het profiel
+  if (!free && game.segs.length) for (const sg of game.segs) { const a0 = (((route.start || 0) + sg.a) % L) / L * w, a1 = a0 + (sg.b - sg.a) / L * w; x.fillStyle = sg.kind === 'klim' ? '#ef3b4f' : '#3cc85a'; x.fillRect(a0, bot - 1, Math.max(2, Math.min(a1, w) - a0), 3); }
+  const yAt = xx => { const k = Math.max(0, Math.min(pts.length - 1, Math.round(xx / w * (pts.length - 1)))); return pts[k][1]; };
+  const others = [];
+  if (!free) { if (race.state) race.bots.forEach(b => others.push([b.dist, '#' + b.mesh.userData.kitCol, b.name[0]])); else if (botsOn) bots.forEach(b => others.push([b.dist, '#' + new THREE.Color(b.c).getHexString(), b.name[0]])); }
+  if (ghost.visible) others.push([ghost.userData.d, 'rgba(230,240,255,.85)', '']);
+  for (const [od, col, lab] of others) { if (od == null) continue; const ox = ((od % L) + L) % L / L * w; pin(x, ox, yAt(ox), col, false, lab); }
+  pin(x, px, yAt(px), '#2aa7e8', true, '');
+  // tekstregel
+  $('pName').textContent = free ? 'Vrij rijden' : route.name;
+  $('pDone').textContent = fmt(Math.max(0, dist - rideStart) / 1000, 2) + ' km';
+  $('pLeft').textContent = fmt((L - d) / 1000, 2) + ' km';
+  $('pUp').textContent = Math.round(climb) + ' m' + (free ? '' : ' / ' + Math.round(route.climb) + ' m');
+  drawAhead();
+}
+// hellingsbadge: het komende stuk als oranje trapje
+function drawAhead() {
+  const c = $('gAhead'); if (!c.clientWidth) return; const W = c.clientWidth, H = c.clientHeight, dpr = Math.min(devicePixelRatio, 2);
+  if (c.width !== W * dpr) { c.width = W * dpr; c.height = H * dpr; }
+  const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H);
+  const n = 26, span = 520, hs = []; for (let i = 0; i <= n; i++) hs.push(at(route, dist + i / n * span).y);
+  const lo = Math.min(...hs), rng = Math.max(6, Math.max(...hs) - lo), bw = W / n;
+  for (let i = 0; i < n; i++) {
+    const g = (hs[i + 1] - hs[i]) / (span / n) * 100, hh = 6 + (hs[i + 1] - lo) / rng * (H - 8);
+    x.fillStyle = pColor(g); x.fillRect(i * bw + .5, H - hh, bw - 1.5, hh);
+    x.fillStyle = 'rgba(0,0,0,.25)'; for (let yy = H - hh + 3; yy < H; yy += 4) x.fillRect(i * bw + .5, yy, bw - 1.5, 1);
   }
-  const py = profB.Y(at(route, d).y);
-  x.fillStyle = '#fff'; x.beginPath(); x.arc(px, py, 5, 0, 7); x.fill();
-  x.fillStyle = 'rgba(255,255,255,.8)'; x.font = '600 12px Inter,sans-serif';
-  if (free) { x.fillText('Vrij rijden · hoogte van de komende ' + fmt((route.len - d) / 1000, 1) + ' km', 10, 16); return; }
-  x.fillText(route.name + ' · ' + fmt(route.len / 1000, 1) + ' km · ' + Math.round(route.climb) + ' hm', 10, 16);
-  const left = route.len - d; x.textAlign = 'right'; x.fillText('nog ' + fmt(left / 1000, 1) + ' km in deze ronde', w - 10, 16); x.textAlign = 'left';
 }
 function drawMiniBase() {
   if (!route || !mini.clientWidth) return;
@@ -258,7 +298,7 @@ const RACERS = [['Jef', 0xffd400, 0x0a3d91], ['Mieke', 0xd7263d, 0xffffff], ['Ri
 const race = { state: null, bots: [], len: 0, start: 0, t0: 0, done: [], myPlace: 0 };
 function raceBots() {
   if (race.bots.length) return race.bots;
-  race.bots = RACERS.map(([n, c, c2]) => { const m = buildRider(c, c2); const tag = nameTag(n); tag.scale.set(1.6, .4, 1); m.add(tag); m.userData.tag = tag; m.visible = false; scene.add(m); return { name: n, mesh: m, dist: 0, speed: 0, ped: Math.random() * 6, ph: Math.random() * 100, k: 1 }; });
+  race.bots = RACERS.map(([n, c, c2]) => { const m = buildRider(c, c2); m.userData.kitCol = new THREE.Color(c).getHexString(); const tag = nameTag(n); tag.scale.set(1.6, .4, 1); m.add(tag); m.userData.tag = tag; m.visible = false; scene.add(m); return { name: n, mesh: m, dist: 0, speed: 0, ped: Math.random() * 6, ph: Math.random() * 100, k: 1 }; });
   return race.bots;
 }
 function startRace(km, lvl) {
@@ -454,6 +494,7 @@ function frame(now) {
   if (ghost.visible) {
     let gd = (route.start || 0) + gl; while (gd - dist > route.len / 2) gd -= route.len; while (dist - gd > route.len / 2) gd += route.len;
     const ga = at(route, gd), gb = at(route, gd + 4), gyaw = Math.atan2(gb.x - ga.x, gb.z - ga.z);
+    ghost.userData.d = gd;
     ghost.position.set(ga.x - Math.cos(gyaw) * .9, ga.y + (route.google ? (gOff ?? 0) : 0) + .18, ga.z + Math.sin(gyaw) * .9);
     E.set(-Math.atan(gradeAt(route, gd)), gyaw, 0, 'YXZ'); ghost.quaternion.setFromEuler(E);
     animRider(ghost, t * 9, riding ? .4 : 0);
@@ -467,6 +508,7 @@ function frame(now) {
     if (gOff == null) showLoad('Google 3D laden…'); else if ($('loadT').textContent.startsWith('Google') && $('load').classList.contains('show')) showLoad('');
   }
   rider.position.set(a.x, y + .18, a.z);
+  if (rider.userData.blob) rider.userData.blob.visible = !!route.google;
   E.set(-Math.atan(g), yaw, leanRider(rider, yaw, speed, dt), 'YXZ'); rider.quaternion.setFromEuler(E);
   pedal += (live.cadence / 60) * 6.283 * dt * (riding ? 1 : 0);
   animRider(rider, pedal, speed / .35 * dt);
@@ -484,7 +526,8 @@ function frame(now) {
     const cd = V[0] * (route.city || camMode !== 'achter' ? 1 : 1.25), ch = V[1];
     const back = at(route, dist - cd);
     cam.position.set(a.x - Math.sin(camYaw) * cd, Math.max(back.y, a.y) + gy + ch, a.z - Math.cos(camYaw) * cd);
-    const ahead = at(route, dist + V[2]); cam.lookAt(ahead.x, ahead.y + gy + V[3], ahead.z);
+    const la = route.google && camMode === 'achter' ? 24 : V[2];
+    const ahead = at(route, dist + la); cam.lookAt(ahead.x, ahead.y + gy + V[3], ahead.z);
   }
   followSun(rider.position);
   if (now - cullT > 500) { cullT = now; W.cullChunks(rider.position, cfg.quality === 'hoog' ? 1300 : 900); }

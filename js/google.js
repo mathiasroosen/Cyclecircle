@@ -13,7 +13,7 @@ export const google = { tiles: null, active: false };
 const ray = new THREE.Raycaster(); ray.firstHitOnly = true;
 const DOWN = new THREE.Vector3(0, -1, 0);
 
-export function startGoogle(scene, cam, renderer, key, route) {
+export function startGoogle(scene, cam, renderer, key, route, quality = 'hoog') {
   // Eén tegelset per sessie hergebruiken: elke nieuwe set kost een root-aanvraag (dagquotum)
   let tiles = google.tiles;
   if (tiles) {
@@ -26,7 +26,7 @@ export function startGoogle(scene, cam, renderer, key, route) {
   tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
   tiles.registerPlugin(new TileCompressionPlugin());
   tiles.registerPlugin(new UnloadTilesPlugin());
-  tiles.errorTarget = 8;
+  tiles.errorTarget = quality === 'hoog' ? 5 : quality === 'laag' ? 12 : 8; // lager = scherper dichtbij
   tiles.setCamera(cam);
   tiles.setResolutionFromRenderer(cam, renderer);
 
@@ -40,7 +40,10 @@ export function startGoogle(scene, cam, renderer, key, route) {
   tiles.group.updateMatrixWorld(true);
   scene.add(tiles.group);
 
-  tiles.addEventListener('load-error', e => log('Google-tegel fout: ' + (e.error && e.error.message)));
+  tiles.addEventListener('load-error', e => { log('Google-tegel fout: ' + (e.error && e.error.message)); if (!google.gotRoot && google.onFail) google.onFail(e.error); });
+  tiles.addEventListener('load-tile-set', () => { google.gotRoot = true; });
+  // fotogrammetrie zonder tonemapping: kleuren zoals op de foto
+  tiles.addEventListener('load-model', ({ scene: m }) => m.traverse(o => { if (o.material) { o.material.toneMapped = false; } }));
   google.tiles = tiles; google.active = true; google.toLocal = toLocal;
 
   return mapRoute(route);

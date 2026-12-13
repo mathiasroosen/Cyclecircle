@@ -24,24 +24,17 @@
 <body>
 <canvas id="scene"></canvas>
 
-<!-- Linksboven: vermogen, hartslag, cadans -->
-<section id="pw" class="glass">
-  <div class="big"><b class="num" id="vP">0</b><small>W</small><span class="zl" id="zl">Z1</span></div>
+<!-- Linksboven: compact statblok -->
+<section id="pw">
+  <div class="r1"><b class="num" id="vP">0</b><span class="zl" id="zl">Z1</span><b class="num wkg" id="vWkg">0,0</b><small class="u">W/kg</small></div>
   <div class="zbar" id="zbar"><i></i><i></i><i></i><i></i><i></i><i></i></div>
-  <div class="sub"><b class="num" id="vWkg">0,0</b><small>W/kg</small><em class="num" id="vAvg">gem. 0 W</em></div>
-  <div class="row2">
-    <div><b class="num hr" id="vH">--</b><small>bpm</small></div>
-    <div><b class="num" id="vC">0</b><small>rpm</small></div>
-  </div>
+  <div class="r2"><span><b class="num hr" id="vH">--</b><svg viewBox="0 0 24 24" width="13" height="13"><path d="M12 21s-8-5.3-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 5.7-8 11-8 11z" fill="#ff4d6a"/></svg></span><span><b class="num" id="vC">0</b><small>rpm</small></span><span><b class="num" id="vS">0,0</b><small>km/u</small></span></div>
+  <em class="num" id="vAvg" hidden>gem. 0 W</em>
 </section>
+<section id="gradeBox"><div id="grade"><small>%</small><b class="num" id="vG">0,0</b></div><canvas id="gAhead"></canvas></section>
 
-<!-- Midden boven: snelheid, afstand, tijd, klim -->
-<section id="top" class="glass">
-  <div><b class="num" id="vS">0,0</b><small>km/u</small></div>
-  <div><b class="num" id="vD">0,00</b><small>km</small></div>
-  <div><b class="num" id="vT">0:00</b><small>tijd</small></div>
-  <div class="x"><b class="num" id="vUp">0</b><small>m klim</small></div>
-</section>
+<!-- Midden boven: tijd -->
+<section id="top"><b class="num" id="vT">0:00</b><span hidden><b id="vD">0</b><b id="vUp">0</b></span></section>
 <div id="street" class="glass"></div>
 <div id="score" class="glass"></div>
 <div id="turns"><div id="tDist" class="glass"></div><div id="tOpts"></div></div>
@@ -60,7 +53,6 @@
 
 <!-- Rechtsboven: helling + kaart + menu -->
 <section id="right">
-  <div id="grade" class="glass"><b class="num" id="vG">0,0</b><small>%</small></div>
   <canvas id="mini" class="glass"></canvas>
 </section>
 <button id="bCam" class="round glass" aria-label="Camerastandpunt wisselen" title="Camera (toets C)">
@@ -85,9 +77,10 @@
   <button id="mList">Playlists</button>
 </section>
 <section id="bottom">
-  <canvas id="prof" class="glass"></canvas>
-  <button id="bPause" class="go">Start</button>
+  <canvas id="prof"></canvas>
+  <div id="profTxt"><b id="pName"></b><span id="pDone">0,00 km</span><span id="pLeft"></span><span id="pUp"></span></div>
 </section>
+<button id="bPause" class="go">Start</button>
 
 <div id="demo" class="glass" aria-label="Demo-vermogen">
   <span>Demo</span>
