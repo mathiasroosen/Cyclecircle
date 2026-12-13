@@ -4,7 +4,7 @@ import { $, fmt, log, toast, setChip, store, live, cfg, estPower } from './state
 import { bt, connectBike, connectHR, sendGrade, demoTick, setDemoTarget } from './ble.js';
 import { ROUTES, procRoute, cityRoute, netRoute, at, gradeAt, idxAt } from './route.js';
 import { FreeRide } from './free.js';
-import { say, kmTxt } from './voice.js';
+import { say, kmTxt, dutchVoices, whenVoices, setVoice, currentVoice } from './voice.js';
 import { amb, setAmbience, applyAmbience, rememberFog, updateAmbience, setWxOrigin } from './weather.js';
 import { startOrtho, updateOrtho, stopOrtho, orthoCredit } from './ortho.js';
 import { zoneColor } from './workout.js';
@@ -662,6 +662,14 @@ $('iPhoto').checked = cfg.photo; $('iPhoto').onchange = e => { cfg.photo = e.tar
 $('iTime').value = amb.time; $('iTime').onchange = e => setAmbience(e.target.value, null);
 $('iWx').value = amb.wx; $('iWx').onchange = e => setAmbience(null, e.target.value);
 $('iVoice').checked = store.get('voice', true); $('iVoice').onchange = e => store.set('voice', e.target.checked);
+whenVoices(() => { // stemkeuze: alle Nederlandse stemmen, natuurlijkste eerst
+  const sel = $('iVoiceName'), want = store.get('voiceName', '');
+  sel.innerHTML = '<option value="">Automatisch (natuurlijkste)</option>' + dutchVoices().map(v => `<option>${v.name.replace(/</g, '')}</option>`).join('');
+  sel.value = dutchVoices().some(v => v.name === want) ? want : '';
+});
+$('iVoiceName').onchange = e => setVoice(e.target.value);
+$('iVoiceRate').value = String(store.get('voiceRate', 1)); $('iVoiceRate').onchange = e => store.set('voiceRate', +e.target.value);
+$('bVoiceTest').onclick = () => { const v = currentVoice(); say('Goed bezig! Nog twee kilometer tot de top. Hou je tempo vast.', 2, true); if (!v) toast('Geen Nederlandse stem gevonden op dit toestel. Installeer er een via de spraakinstellingen van Android.', 4000); };
 $('iKit').value = store.get('kit', 'kanarie'); $('iKit').onchange = e => { store.set('kit', e.target.value); const n = buildRider(...KITS[e.target.value]); n.position.copy(rider.position); n.quaternion.copy(rider.quaternion); scene.remove(rider); rider = n; scene.add(rider); };
 $('iGhost').checked = store.get('ghostOn', true); $('iGhost').onchange = e => store.set('ghostOn', e.target.checked);
 $('iBots').checked = botsOn; $('iBots').onchange = e => { botsOn = e.target.checked; store.set('bots', botsOn); };

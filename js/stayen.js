@@ -210,42 +210,105 @@ export function setMatchMinute(t, min) { match.real = null; match.offset = min *
 export const audio = (() => {
   let ctx = null, master = null, roarG = null, murmurG = null, chantT = 0, enabled = true, vol = 0;
   const synthG = [], custom = { sfeer: null, goal: null, lied: null }; let sfeerG = null, sfeerSrc = null;
+  let room = null, rumbleG = null, babbleG = null;
   function noiseBuf(sec) {
     const b = ctx.createBuffer(1, ctx.sampleRate * sec, ctx.sampleRate), d = b.getChannelData(0); let b0 = 0, b1 = 0, b2 = 0;
     for (let i = 0; i < d.length; i++) { const w = Math.random() * 2 - 1; b0 = .99765 * b0 + w * .099; b1 = .963 * b1 + w * .2965; b2 = .57 * b2 + w * 1.0527; d[i] = (b0 + b1 + b2 + w * .1848) * .18; }
     return b;
   }
-  function loop(buf, f, q, gain) { /* synthG houdt de synthetische lagen bij */ const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = q; const g = ctx.createGain(); g.gain.value = gain; s.connect(bp).connect(g).connect(master); s.start(); return g; }
+  function loop(buf, f, q, gain, type = 'bandpass') { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; const bp = ctx.createBiquadFilter(); bp.type = type; bp.frequency.value = f; bp.Q.value = q; const g = ctx.createGain(); g.gain.value = gain; s.connect(bp).connect(g).connect(room); s.start(); return g; }
+  // galm van een open stadion: stereo, ~2,4 s, hoge tonen sterven sneller uit
+  function impulse(c, sec = 2.4) {
+    const n = c.sampleRate * sec | 0, b = c.createBuffer(2, n, c.sampleRate);
+    for (let ch = 0; ch < 2; ch++) { const d = b.getChannelData(ch); let lp = 0; for (let i = 0; i < n; i++) { const t = i / n, w = Math.random() * 2 - 1; lp += (w - lp) * (.5 - .42 * t); d[i] = lp * Math.pow(1 - t, 2.6) * (i < c.sampleRate * .012 ? i / (c.sampleRate * .012) : 1); } }
+    return b;
+  }
+  const VOW = { a: [800, 1250, 2600], o: [500, 900, 2500], e: [480, 1850, 2600], i: [320, 2300, 3000], u: [350, 800, 2300] };
+  // Geroezemoes: tientallen losse stemmen die lettergrepen 'praten' door wisselende klinkerfilters.
+  // Eén keer offline gerenderd (8 s, naadloos), daarna als lus afgespeeld.
+  async function renderBabble() {
+    const L = 8, sr = 22050, oc = new OfflineAudioContext(2, L * sr, sr);
+    const out = oc.createGain(); out.gain.value = 2.4; out.connect(oc.destination);
+    const keys = Object.keys(VOW);
+    for (let v = 0; v < 46; v++) {
+      const f0 = 95 + Math.random() * (Math.random() < .35 ? 170 : 70), o = oc.createOscillator(); o.type = 'sawtooth';
+      const env = oc.createGain(); env.gain.value = 0; const pan = oc.createStereoPanner(); pan.pan.value = Math.random() * 2 - 1;
+      const f1 = oc.createBiquadFilter(), f2 = oc.createBiquadFilter(); f1.type = f2.type = 'bandpass'; f1.Q.value = 6; f2.Q.value = 9;
+      const g2 = oc.createGain(); g2.gain.value = .55; o.connect(f1).connect(env); o.connect(f2).connect(g2).connect(env); env.connect(pan).connect(out);
+      let t = Math.random() * 1.5 + .05; const loud = .05 + Math.random() * .07;
+      while (t < L - .4) {
+        const syl = .1 + Math.random() * .17, vw = VOW[keys[Math.random() * 5 | 0]], pf = f0 * (1 + (Math.random() - .5) * .25);
+        o.frequency.setValueAtTime(pf, t); o.frequency.linearRampToValueAtTime(pf * (.9 + Math.random() * .15), t + syl);
+        f1.frequency.setValueAtTime(vw[0], t); f2.frequency.setValueAtTime(vw[1], t);
+        env.gain.setValueAtTime(0, t); env.gain.linearRampToValueAtTime(loud, t + .03); env.gain.setValueAtTime(loud * .8, t + syl - .04); env.gain.linearRampToValueAtTime(0, t + syl);
+        t += syl + (Math.random() < .2 ? .25 + Math.random() * .9 : .02 + Math.random() * .06);
+      }
+      o.start(0); o.stop(L);
+    }
+    return oc.startRendering();
+  }
+  let clapBuf = null;
+  function makeClap() { // één handklap: drie snelle pieken van gekleurde ruis
+    const n = ctx.sampleRate * .09 | 0, b = ctx.createBuffer(1, n, ctx.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < n; i++) { const t = i / ctx.sampleRate, w = Math.random() * 2 - 1, env = t < .012 ? (Math.exp(-((t % .004) * 900)) * .8) : Math.exp(-(t - .012) * 55); d[i] = w * env; }
+    return b;
+  }
   function init() {
     if (ctx) return; ctx = new (window.AudioContext || window.webkitAudioContext)();
-    master = ctx.createGain(); master.gain.value = 0; master.connect(ctx.destination);
-    const nb = noiseBuf(4);
-    murmurG = loop(nb, 520, .6, .9); synthG.push(murmurG, loop(nb, 1400, .9, .25));
+    master = ctx.createGain(); master.gain.value = 0;
+    const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4; master.connect(comp).connect(ctx.destination);
+    room = ctx.createGain(); const dry = ctx.createGain(); dry.gain.value = .7; const rev = ctx.createConvolver(); rev.buffer = impulse(ctx); const wet = ctx.createGain(); wet.gain.value = .55;
+    room.connect(dry).connect(master); room.connect(rev).connect(wet).connect(master);
+    const nb = noiseBuf(4); clapBuf = makeClap();
+    rumbleG = loop(nb, 320, .7, .12, 'lowpass');   // lage, verre achtergrond
+    murmurG = ctx.createGain(); murmurG.gain.value = .9; murmurG.connect(room);
+    babbleG = ctx.createGain(); babbleG.gain.value = 1; babbleG.connect(murmurG);
+    rumbleG.disconnect(); rumbleG.connect(murmurG);
+    renderBabble().then(buf => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.connect(babbleG); s.start(); }).catch(() => { });
+    synthG.push(murmurG);
     sfeerG = ctx.createGain(); sfeerG.gain.value = 0; sfeerG.connect(master);
     loadCustom();
-    roarG = loop(nb, 900, .7, 0);
+    roarG = ctx.createGain(); roarG.gain.value = 0; roarG.connect(room);
+    { const s = ctx.createBufferSource(); s.buffer = nb; s.loop = true; const bp = ctx.createBiquadFilter(); bp.type = 'lowpass'; bp.frequency.value = 1400; bp.Q.value = .5; const g = ctx.createGain(); g.gain.value = .12; s.connect(bp).connect(g).connect(roarG); s.start(); }
   }
-  function clap(at, g = .5) { const s = ctx.createBufferSource(); s.buffer = noiseBuf(.15); const hp = ctx.createBiquadFilter(); hp.type = 'bandpass'; hp.frequency.value = 1700; hp.Q.value = .8; const e = ctx.createGain(); e.gain.setValueAtTime(g, at); e.gain.exponentialRampToValueAtTime(.001, at + .12); s.connect(hp).connect(e).connect(master); s.start(at); }
-  function drum(at) { const o = ctx.createOscillator(); o.frequency.setValueAtTime(110, at); o.frequency.exponentialRampToValueAtTime(45, at + .25); const e = ctx.createGain(); e.gain.setValueAtTime(.9, at); e.gain.exponentialRampToValueAtTime(.001, at + .35); o.connect(e).connect(master); o.start(at); o.stop(at + .4); }
-  // Massa die zingt: veel licht ontstemde stemmen door klinkerfilters
-  function sing(notes, at, beat) {
-    const out = ctx.createGain(); out.gain.value = .0;
-    const f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 750; f1.Q.value = 3;
-    const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = 1150; f2.Q.value = 4;
-    out.connect(f1).connect(master); out.connect(f2).connect(master);
-    const voices = [];
-    for (let v = 0; v < 14; v++) { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.detune.value = (Math.random() - .5) * 60; const g = ctx.createGain(); g.gain.value = .05; o.connect(g).connect(out); voices.push(o); o.start(at); }
-    let tt = at;
-    for (const [midi, len] of notes) {
-      const f = 440 * Math.pow(2, (midi - 69) / 12);
-      for (const o of voices) o.frequency.setValueAtTime(f * (Math.random() < .5 ? 1 : .5), tt);
-      out.gain.setTargetAtTime(.75, tt, .03); out.gain.setTargetAtTime(.25, tt + len * beat * .7, .05);
-      tt += len * beat;
+  // supportersvak dat klapt: tientallen handen, net niet gelijk
+  function clap(at, g = .5, n = 34) {
+    for (let k = 0; k < n; k++) {
+      const s = ctx.createBufferSource(); s.buffer = clapBuf; s.playbackRate.value = .8 + Math.random() * .5;
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900 + Math.random() * 1600; bp.Q.value = 1.2;
+      const e = ctx.createGain(); e.gain.value = g * (.25 + Math.random() * .35) / Math.sqrt(n) * 3; const pn = ctx.createStereoPanner(); pn.pan.value = Math.random() * 1.6 - .8;
+      s.connect(bp).connect(e).connect(pn).connect(room); s.start(at + Math.abs(Math.random() + Math.random() - 1) * .045);
     }
-    out.gain.setTargetAtTime(0, tt, .1);
-    for (const o of voices) o.stop(tt + .6);
+  }
+  // grote trom: toonhoogte die zakt + klik van het vel
+  function drum(at, g = .9) {
+    const o = ctx.createOscillator(); o.frequency.setValueAtTime(130, at); o.frequency.exponentialRampToValueAtTime(52, at + .18);
+    const e = ctx.createGain(); e.gain.setValueAtTime(0, at); e.gain.linearRampToValueAtTime(g, at + .004); e.gain.exponentialRampToValueAtTime(.001, at + .5); o.connect(e).connect(room); o.start(at); o.stop(at + .55);
+    const s = ctx.createBufferSource(); s.buffer = clapBuf; s.playbackRate.value = .35; const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1500; const k = ctx.createGain(); k.gain.value = g * .5; s.connect(lp).connect(k).connect(room); s.start(at);
+  }
+  // Massa die zingt: veel stemmen (mannen en vrouwen), elk met eigen toonhoogte-afwijking, vibrato en inzet,
+  // door een klinkerfilter (o-a-e) en de stadiongalm
+  function sing(notes, at, beat, vowels = 'oaeo', loud = 1) {
+    const out = ctx.createGain(); out.gain.value = loud;
+    const F = [0, 1, 2].map(i => { const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = [5, 7, 9][i]; const g = ctx.createGain(); g.gain.value = [1, .6, .25][i]; out.connect(f).connect(g).connect(room); return f; });
+    let tt = at, k = 0; const times = [];
+    for (const [midi, len] of notes) { const vw = VOW[vowels[k++ % vowels.length]]; F.forEach((f, i) => f.frequency.setTargetAtTime(vw[i], tt, .025)); times.push([tt, midi, len * beat]); tt += len * beat; }
+    const N = 30;
+    for (let v = 0; v < N; v++) {
+      const o = ctx.createOscillator(); o.type = 'sawtooth'; const man = Math.random() < .7, cents = (Math.random() - .5) * 55, late = Math.random() * .07;
+      const lfo = ctx.createOscillator(); lfo.frequency.value = 4.5 + Math.random() * 2; const lg = ctx.createGain(); lg.gain.value = 12 + Math.random() * 14; lfo.connect(lg).connect(o.detune);
+      const e = ctx.createGain(); e.gain.value = 0; o.connect(e).connect(out); const amp = .028 * (.6 + Math.random() * .6);
+      for (const [t0, midi, d] of times) {
+        const f = 440 * Math.pow(2, (midi - 69 + cents / 100 + (Math.random() - .5) * .2) / 12) * (man ? .5 : 1);
+        o.frequency.setTargetAtTime(f, t0 + late, .02);
+        e.gain.setTargetAtTime(amp, t0 + late, .035); e.gain.setTargetAtTime(amp * .35, t0 + late + d * .78, .04);
+      }
+      e.gain.setTargetAtTime(0, tt + late, .12); o.start(at); lfo.start(at); o.stop(tt + 1); lfo.stop(tt + 1);
+    }
     return tt;
   }
+  // kort spreekkoor ("Ka-na-ries!"): drie geroepen lettergrepen met dalende toon
+  function shout(at, vowels = 'aai', pitch = 62) { return sing([[pitch, 1], [pitch, 1], [pitch - 3, 2]], at, .3, vowels, 1.8); }
   function play(buf, g = 1) { const s = ctx.createBufferSource(); s.buffer = buf; const gg = ctx.createGain(); gg.gain.value = g; s.connect(gg).connect(master); s.start(); return s; }
   function applySfeer() {
     if (sfeerSrc) { try { sfeerSrc.stop(); } catch (e) { } sfeerSrc = null; }
@@ -265,8 +328,12 @@ export const audio = (() => {
       [[60, 2], [64, 2], [67, 4], [60, 2], [64, 2], [67, 4]],
     ];
     const notes = songs[Math.floor(Math.random() * songs.length)];
+    if (Math.random() < .4) { // spreekkoor met trom: Ka-na-ries! (boem boem boem)
+      let t0 = now; for (let k = 0; k < 4; k++) { shout(t0, 'aai', 62 + (k % 2)); drum(t0 + 1.25, .8); drum(t0 + 1.55, .8); drum(t0 + 1.85, .9); clap(t0 + 1.25, .5, 24); clap(t0 + 1.55, .5, 24); clap(t0 + 1.85, .55, 24); t0 += 2.4; }
+      return;
+    }
     const end = sing(notes, now, beat);
-    for (let tt = now; tt < end; tt += beat) { clap(tt, .35); if (Math.round((tt - now) / beat) % 2 === 0) drum(tt); }
+    for (let tt = now, k = 0; tt < end; tt += beat, k++) { clap(tt, .3, 22); if (k % 2 === 0) drum(tt, .7); }
     // daarna ritmisch handgeklap: klap-klap-klap
     for (let k = 0; k < 3; k++) { const b = end + .3 + k * 1.4; clap(b, .6); clap(b + .3, .6); clap(b + .6, .6); drum(b); }
   }
@@ -295,8 +362,10 @@ export const audio = (() => {
         if (Math.random() < .002) whistle(ctx.currentTime + .1);
       }
     },
-    goal() { if (!ctx) return; const n = ctx.currentTime; if (custom.goal) play(custom.goal, 1.2); roarG.gain.cancelScheduledValues(n); roarG.gain.setValueAtTime(0, n); roarG.gain.linearRampToValueAtTime(2.6, n + 1.2); roarG.gain.setTargetAtTime(0, n + 6, 2); horn(n + .4); horn(n + 2.6); for (let k = 0; k < 16; k++) clap(n + 2 + k * .25, .5); },
-    groan() { if (!ctx) return; const n = ctx.currentTime; murmurG.gain.setTargetAtTime(.25, n, .3); roarG.gain.setValueAtTime(.5, n); roarG.gain.setTargetAtTime(0, n + .5, .6); whistle(n + .2); },
+    goal() { if (!ctx) return; const n = ctx.currentTime; if (custom.goal) play(custom.goal, 1.2); roarG.gain.cancelScheduledValues(n); roarG.gain.setValueAtTime(0, n); roarG.gain.linearRampToValueAtTime(1.6, n + .8); roarG.gain.setTargetAtTime(0, n + 6, 2);
+      sing([[69, 3], [72, 4], [74, 6]], n + .1, .45, 'aao', 2.2); // juichende massa: "aaah"
+      babbleG.gain.setTargetAtTime(2.2, n, .3); babbleG.gain.setTargetAtTime(1, n + 8, 2); horn(n + .4); horn(n + 2.6); for (let k = 0; k < 16; k++) clap(n + 2 + k * .25, .5); },
+    groan() { if (!ctx) return; const n = ctx.currentTime; murmurG.gain.setTargetAtTime(.25, n, .3); roarG.gain.setValueAtTime(.3, n); roarG.gain.setTargetAtTime(0, n + .5, .6); sing([[55, 2], [50, 5]], n + .1, .4, 'oo', 1.2); whistle(n + .2); },
   };
 })();
 

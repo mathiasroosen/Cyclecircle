@@ -258,10 +258,36 @@ function sidewalks(r, W, wide, lift, wideAt) {
 }
 
 // Bomen (stam + twee kruinen) als instanced meshes
+// Boomkruin: bobbelige kern plus gekruiste kaarten met uitgesneden blaadjes; normalen wijzen van het midden weg
+// zodat de kruin als één zachte bol belicht wordt (zoals in moderne games). Op 'laag' de oude veelvlakken.
+const leafTex = canvasTex(16, 16, (x, w, h) => { x.fillStyle = '#c8d6c0'; x.fillRect(0, 0, w, h); });
+loadInto(leafTex, 'leaves');
+const leafMat = PBR ? new THREE.MeshLambertMaterial({ map: leafTex, alphaTest: .62, side: THREE.DoubleSide }) : new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
+function crownGeo(R) {
+  if (!PBR) return new THREE.IcosahedronGeometry(R, 1);
+  const core = new THREE.IcosahedronGeometry(R * .78, 1), p = core.attributes.position, nrm = [], uv = [];
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), l = Math.hypot(x, y, z), k = 1 + .22 * Math.sin(x * 2.1 + y * 1.3) * Math.cos(z * 1.7 - y * .9);
+    p.setXYZ(i, x * k, y * k * .92, z * k); nrm.push(x / l, y / l, z / l); uv.push(x / R * .5 + .5, y / R * .5 + .5);
+  }
+  core.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3)); core.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  const parts = [core]; let sd = 11;
+  const rr = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  for (let k = 0; k < 12; k++) {
+    const th = rr() * 6.283, ph = Math.acos(rr() * 1.7 - .75), d = new THREE.Vector3(Math.sin(ph) * Math.cos(th), Math.cos(ph), Math.sin(ph) * Math.sin(th));
+    const g = new THREE.PlaneGeometry(R * 1.25, R * 1.25); g.rotateZ(rr() * 6.28); g.lookAt(d.clone().add(new THREE.Vector3(rr() - .5, rr() - .5, rr() - .5).multiplyScalar(.8)));
+    g.translate(d.x * R * .72, d.y * R * .66, d.z * R * .72);
+    const n = g.attributes.normal; const q = g.attributes.position;
+    for (let i = 0; i < n.count; i++) { const v = new THREE.Vector3(q.getX(i), q.getY(i), q.getZ(i)).normalize(); n.setXYZ(i, v.x, v.y, v.z); }
+    parts.push(g);
+  }
+  return mergeGeometries(parts.map(g => g.index ? g.toNonIndexed() : g));
+}
+const crownA = crownGeo(2.3), crownB = crownGeo(1.7);
 function treeSet(max, blossom = false) {
   const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(.18, .3, 3, 6), new THREE.MeshLambertMaterial({ color: 0x5e4630 }), max);
-  const c1 = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(2.3, 1), new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }), max);
-  const c2 = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.7, 1), new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }), max);
+  const c1 = new THREE.InstancedMesh(crownA, leafMat, max);
+  const c2 = new THREE.InstancedMesh(crownB, leafMat, max);
   for (const m of [trunk, c1, c2]) { m.castShadow = true; m.receiveShadow = true; m.count = 0; }
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), E = new THREE.Euler();
   const col = new THREE.Color();

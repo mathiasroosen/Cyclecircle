@@ -182,3 +182,17 @@ def asphalt():
     Image.fromarray(normal(H, 3)).save(f'{OUT}/asphalt_n.webp', quality=80, method=6)
 asphalt()
 print('ok', sorted(os.listdir(OUT)))
+
+# Bladertextuur voor boomkruinen: dichte trossen blaadjes; achtergrond alfa 0,5 (wordt weggesneden) met donkere kleur
+def leaves():
+    from PIL import ImageDraw
+    n = 256; im = Image.new('RGBA', (n, n), (95, 105, 90, 128)); d = ImageDraw.Draw(im)
+    for k in range(1400):
+        x, y = R.random() * n, R.random() * n
+        if (x - n / 2) ** 2 + (y - n / 2) ** 2 > (n * .5) ** 2 * (.75 + .25 * R.random()): continue
+        sh = .55 + R.random() * .45; L = 5 + R.random() * 6; a = R.random() * 6.28; w = L * .45
+        c = (int(215 * sh), int(235 * sh), int(200 * sh), 255)
+        pts = [(x + np.cos(a + t) * (L if t in (0, 3.14159) else w), y + np.sin(a + t) * (L if t in (0, 3.14159) else w)) for t in (0, 1.5708, 3.14159, 4.7124)]
+        d.polygon(pts, fill=c)
+    im.save(f'{OUT}/leaves.webp', quality=85, method=6, exact=True)
+leaves()
