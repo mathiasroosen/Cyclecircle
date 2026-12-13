@@ -4,6 +4,7 @@ import { $, fmt, log, toast, setChip, store, live, cfg, estPower } from './state
 import { bt, connectBike, connectHR, sendGrade, demoTick, setDemoTarget } from './ble.js';
 import { ROUTES, procRoute, cityRoute, netRoute, at, gradeAt, idxAt } from './route.js';
 import { FreeRide } from './free.js';
+import { wo, tickWorkout, updateWorkoutHUD, renderWorkouts, importZwo, startWorkout } from './workout.js';
 import { game, resetGame, tickGame, ghostLap, ghostGap } from './game.js';
 import { rec, startRide, sample, saveCur, finishRide, renderRides, toLatLon } from './rides.js';
 import { renderer, scene, cam, sun, followSun, clearWorld, buildProcWorld, buildCity, buildRider, animRider } from './world.js';
@@ -138,6 +139,7 @@ function updateHUD() {
   const p3 = pHist.reduce((a, b) => a + b, 0) / pHist.length;
   $('vP').textContent = Math.round(p3);
   $('vWkg').textContent = fmt(p3 / cfg.weight, 1);
+  updateWorkoutHUD(p3);
   $('vAvg').textContent = 'gem. ' + (elapsed > 1 ? Math.round(energy / elapsed) : 0) + ' W';
   $('vC').textContent = Math.round(live.cadence);
   $('vH').textContent = live.hr && now - live.hrAt < 6000 ? live.hr : '--';
@@ -247,7 +249,7 @@ function frame(now) {
   if (!live.hasPower && live.cadAt) live.power = estPower(live.cadence);
   if (!live.demo && now - live.cadAt > 4000) { live.cadence = 0; if (!live.hasPower) live.power = 0; }
   if (!live.demo && live.hasPower && now - live.powerAt > 4000) live.power = 0;
-  if (riding) { physics(dt); elapsed += dt; }
+  if (riding) { physics(dt); elapsed += dt; tickWorkout(dt); }
   if (riding) {
     if (!rec.cur) startRide((WORLDS.find(w => w.id === cfg.route) || {}).name || route.name, !!route.city);
     const a0 = at(route, dist), ll = route.city ? toLatLon(a0.x, a0.z) : [null, null];
@@ -351,6 +353,10 @@ $('iKey').value = cfg.gkey; $('iKey').onchange = e => { cfg.gkey = e.target.valu
 $('iW').value = cfg.weight; $('iW').onchange = e => { cfg.weight = Math.min(150, Math.max(35, +e.target.value || 76)); store.set('weight', cfg.weight); };
 $('iLvl').value = cfg.lvl; $('iLvl').onchange = e => { cfg.lvl = Math.min(10, Math.max(1, +e.target.value || 5)); store.set('lvl', cfg.lvl); };
 $('iSnd').checked = store.get('snd', true); audio.enabled = $('iSnd').checked; $('iSnd').onchange = e => { audio.enabled = e.target.checked; store.set('snd', e.target.checked); };
+$('iFtp').value = cfg.ftp; $('iFtp').onchange = e => { const v = Math.round(+e.target.value); if (v >= 60 && v <= 500) { cfg.ftp = v; store.set('ftp', v); renderWorkouts(); } };
+$('iErg').checked = cfg.erg; $('iErg').onchange = e => { cfg.erg = e.target.checked; store.set('erg', cfg.erg); };
+$('iZwo').onchange = e => { importZwo([...e.target.files]); e.target.value = ''; };
+renderWorkouts();
 $('iGhost').checked = store.get('ghostOn', true); $('iGhost').onchange = e => store.set('ghostOn', e.target.checked);
 $('iBots').checked = botsOn; $('iBots').onchange = e => { botsOn = e.target.checked; store.set('bots', botsOn); };
 $('iSim').checked = cfg.sim; $('iSim').onchange = e => { cfg.sim = e.target.checked; store.set('sim', cfg.sim); };
@@ -375,6 +381,7 @@ $('plClose').onclick = () => $('plDlg').close();
   await setWorld(cfg.route);
   if (qs.has('at')) dist = rideStart = (route.start || 0) + +qs.get('at');
   if (qs.has('demo')) $('cDemo').onclick();
+  if (qs.has('wo')) startWorkout(qs.get('wo'));
   requestAnimationFrame(frame);
   if (spConnected()) spPoll();
   if (!store.get('seen2', false) && !qs.has('nodlg')) { store.set('seen2', true); $('dlg').showModal(); }

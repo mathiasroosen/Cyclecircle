@@ -144,9 +144,21 @@ async function startHR(gatt) {
   await ch.startNotifications();
 }
 
-let lastGrade = null, lastGradeAt = 0;
+let lastGrade = null, lastGradeAt = 0, ergW = null, ergAt = 0;
+export const hasControl = () => !!ftmsCtl;
+// ERG: de trainer houdt zelf het doelvermogen vast (FTMS op 0x05). null = ERG uit.
+export async function sendPower(w) {
+  if (!ftmsCtl) return;
+  const now = performance.now(); w = w == null ? null : Math.round(w);
+  if (w === ergW && now - ergAt < 10000) return;
+  if (w != null && ergW != null && Math.abs(w - ergW) < 3 && now - ergAt < 3000) return;
+  ergW = w; ergAt = now; lastGrade = null;
+  if (w == null) return;
+  const b = new DataView(new ArrayBuffer(3)); b.setUint8(0, 0x05); b.setInt16(1, w, true);
+  try { await ftmsCtl.writeValueWithResponse(b.buffer); } catch (e) { log('Doelvermogen sturen mislukt: ' + e.message); }
+}
 export async function sendGrade(g) {
-  if (!ftmsCtl || !cfg.sim) return;
+  if (!ftmsCtl || !cfg.sim || ergW != null) return;
   const now = performance.now(); const gi = Math.round(g * 100) / 100;
   if (gi === lastGrade || now - lastGradeAt < 2000) return;
   lastGrade = gi; lastGradeAt = now;
@@ -157,6 +169,7 @@ export async function sendGrade(g) {
 
 // Demomodus
 let demoTarget = 180, demoHr = 95;
+export function setDemoAbs(w) { demoTarget = Math.max(0, Math.min(600, Math.round(w))); $('dVal').textContent = demoTarget; }
 export function setDemoTarget(d) { demoTarget = Math.max(0, Math.min(600, demoTarget + d)); $('dVal').textContent = demoTarget; }
 export function demoTick(dt, t) {
   const p = Math.max(0, demoTarget + Math.sin(t * 1.7) * 12 + (Math.random() - .5) * 14);

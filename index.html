@@ -44,6 +44,12 @@
 <div id="street" class="glass"></div>
 <div id="score" class="glass"></div>
 <div id="turns"><div id="tDist" class="glass"></div><div id="tOpts"></div></div>
+<section id="wo" class="glass">
+  <div class="woTop"><span id="woN"></span><em id="woTot"></em></div>
+  <div class="woMid"><b class="num" id="woT">0 W</b><b class="num" id="woL">0:00</b></div>
+  <canvas id="woC"></canvas>
+  <div class="woNext" id="woNext"></div>
+</section>
 <div id="seg" class="glass"></div>
 <div id="gap" class="glass"></div>
 <div id="draft" class="glass">In de wind van je voorganger · 30% minder luchtweerstand</div>
@@ -92,6 +98,7 @@
     <div class="tabs" role="tablist">
       <button class="tab on" data-t="tVerb">Verbinden</button>
       <button class="tab" data-t="tWereld">Wereld</button>
+      <button class="tab" data-t="tTrain">Training</button>
       <button class="tab" data-t="tRit">Ritten</button>
       <button class="tab" data-t="tMuziek">Muziek</button>
       <button class="tab" data-t="tInst">Instellingen</button>
@@ -110,6 +117,17 @@
       <label>Google-sleutel (Map Tiles API, blijft alleen op dit toestel)
         <input id="iKey" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…"></label>
       <p class="small">De Google 3D-wereld toont Sint-Truiden zoals in Google Earth. Zonder sleutel kies je de eigen 3D-stad.</p>
+    </div>
+
+    <div class="pane" id="tTrain">
+      <div class="grid2">
+        <label>Je FTP (watt die je een uur volhoudt)<input id="iFtp" type="number" inputmode="numeric" min="60" max="500"></label>
+        <label class="chk"><input id="iErg" type="checkbox"> ERG: slimme trainer zet zelf de weerstand op het doelvermogen</label>
+      </div>
+      <p class="small">Ken je je FTP niet? Doe eerst de FTP-test. Op je spinningfiets regel je de weerstand zelf: het vermogenvak kleurt blauw als je te zacht gaat, groen als je goed zit en rood als je te hard gaat.</p>
+      <div id="woList"></div>
+      <div class="row"><label class="btn" for="iZwo">Training importeren (.zwo)</label><input id="iZwo" type="file" accept=".zwo,application/xml,text/xml" multiple hidden></div>
+      <p class="small">Trainingen in het .zwo-formaat vind je gratis op whatsonzwift.com en zwiftworkouts.com.</p>
     </div>
 
     <div class="pane" id="tRit">
