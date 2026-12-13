@@ -176,10 +176,10 @@ function sidewalks(r, W, wide, lift, wideAt) {
 }
 
 // Bomen (stam + twee kruinen) als instanced meshes
-function treeSet(max) {
+function treeSet(max, blossom = false) {
   const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(.18, .3, 3, 6), new THREE.MeshLambertMaterial({ color: 0x5e4630 }), max);
-  const c1 = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(2.3, 1), new THREE.MeshLambertMaterial({ color: 0x3f7a35, flatShading: true }), max);
-  const c2 = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.7, 1), new THREE.MeshLambertMaterial({ color: 0x58933f, flatShading: true }), max);
+  const c1 = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(2.3, 1), new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }), max);
+  const c2 = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.7, 1), new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }), max);
   for (const m of [trunk, c1, c2]) { m.castShadow = true; m.receiveShadow = true; m.count = 0; }
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), E = new THREE.Euler();
   const col = new THREE.Color();
@@ -191,7 +191,8 @@ function treeSet(max) {
       S.set(s, s, s); P.set(x, y + 1.5 * s, z); M.compose(P, Q, S); trunk.setMatrixAt(k, M);
       S.set(s * (1 + rnd() * .25), s * (.9 + rnd() * .3), s * (1 + rnd() * .25)); P.set(x, y + 4.2 * s, z); M.compose(P, Q, S); c1.setMatrixAt(k, M);
       S.set(s, s, s); P.set(x + (rnd() - .5) * 1.4 * s, y + 5.6 * s, z + (rnd() - .5) * 1.4 * s); M.compose(P, Q, S); c2.setMatrixAt(k, M);
-      col.setHSL(.27 + rnd() * .06, .45, .32 + rnd() * .1); c1.setColorAt(k, col); col.offsetHSL(0, 0, .06); c2.setColorAt(k, col);
+      if (blossom) { const pk = rnd(); col.setHSL(pk < .55 ? .95 : .1, pk < .55 ? .55 : .2, .86 + rnd() * .06); c1.setColorAt(k, col); col.setHSL(.27, .35, .55 + rnd() * .1); col.lerp(new THREE.Color(0xffffff), .55); c2.setColorAt(k, col); }
+      else { col.setHSL(.27 + rnd() * .06, .45, .32 + rnd() * .1); c1.setColorAt(k, col); col.offsetHSL(0, 0, .06); c2.setColorAt(k, col); }
       trunk.count = c1.count = c2.count = k + 1;
     },
   };
@@ -254,6 +255,94 @@ export function buildProcWorld(r) {
 }
 
 /* ---------- echte stad ---------- */
+// Geparkeerde auto's, voetgangers op de stoep en graspollen in de berm (per vak, zodat verre vakken wegvallen)
+const carGeo = (() => {
+  // zijprofiel van een hatchback, uitgetrokken over de breedte, met afgeronde randen
+  const prof = (pts, w, bev) => { const sh = new THREE.Shape(); pts.forEach(([z, y], i) => i ? sh.lineTo(z, y) : sh.moveTo(z, y)); const g = new THREE.ExtrudeGeometry(sh, { depth: w - bev * 2, bevelEnabled: true, bevelThickness: bev, bevelSize: bev, bevelSegments: 2, curveSegments: 4 }); g.translate(0, 0, -(w - bev * 2) / 2); g.rotateY(Math.PI / 2); return g; };
+  const body = prof([[-2.05, .28], [2.05, .28], [2.1, .62], [1.95, .78], [1.0, .86], [-1.6, .9], [-2.05, .82]], 1.75, .08);
+  const cab = prof([[.95, .86], [.25, 1.32], [-1.25, 1.34], [-1.75, .9]], 1.58, .06);
+  return { body, cab, wheel: new THREE.CylinderGeometry(.32, .32, .22, 14).rotateZ(Math.PI / 2) };
+})();
+const personGeo = (() => {
+  const b = new THREE.CapsuleGeometry(.2, .75, 4, 8); b.translate(0, .95, 0);
+  const lg = new THREE.CapsuleGeometry(.1, .6, 3, 6); lg.translate(0, .4, 0);
+  const h = new THREE.SphereGeometry(.13, 10, 8); h.translate(0, 1.65, 0);
+  return { b, lg, h };
+})();
+const tuftGeo = (() => { const gs = []; for (let i = 0; i < 3; i++) { const p = new THREE.PlaneGeometry(.5, .45); p.translate(0, .22, 0); p.rotateY(i * Math.PI / 3); gs.push(p); } return mergeGeometries(gs); })();
+const tuftMat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide, alphaTest: .5, map: canvasTex(64, 64, (x, w, h) => { x.clearRect(0, 0, w, h); for (let i = 0; i < 26; i++) { const bx = 4 + Math.random() * 56, lean = (Math.random() - .5) * 18; x.strokeStyle = `hsl(${85 + Math.random() * 25},${45 + Math.random() * 20}%,${28 + Math.random() * 18}%)`; x.lineWidth = 2 + Math.random() * 2; x.beginPath(); x.moveTo(bx, h); x.quadraticCurveTo(bx + lean * .3, h * .5, bx + lean, 6 + Math.random() * 20); x.stroke(); } }, false) });
+function addStreetLife(w, r, um, isBuilt) {
+  const CS = 300, groups = new Map(), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(1, 1, 1), P = new THREE.Vector3(), E = new THREE.Euler(), col = new THREE.Color();
+  const bucket = (x, z) => { const k = Math.floor(x / CS) + ',' + Math.floor(z / CS); if (!groups.has(k)) groups.set(k, { cx: (Math.floor(x / CS) + .5) * CS, cz: (Math.floor(z / CS) + .5) * CS, car: [], ppl: [], tuft: [] }); return groups.get(k); };
+  const step = r.len / r.N;
+  for (let s = 0; s < r.len; s += 1.5) {
+    const i = Math.floor(s / step) % r.N, p = r.pts[i], q = r.pts[(i + 2) % r.N], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+    const nx = -(q[1] - p[1]) / l, nz = (q[0] - p[0]) / l, yaw = Math.atan2(q[0] - p[0], q[1] - p[1]), y = r.h[i];
+    for (const side of [1, -1]) {
+      if (um[i]) {
+        if (s % 15 === 0 && rnd() < .3) { const o = 2.75; bucket(p[0], p[1]).car.push([p[0] + nx * o * side, y + .18, p[1] + nz * o * side, yaw + (rnd() < .5 ? 0 : Math.PI) * 0]); }
+        if (s % 6 === 0 && rnd() < .12) { const o = 3.6 + .6 + rnd() * 1.3; bucket(p[0], p[1]).ppl.push([p[0] + nx * o * side, y + .18, p[1] + nz * o * side, yaw + (rnd() < .5 ? 0 : Math.PI) + (rnd() - .5) * .6]); }
+      } else for (let n = 0; n < 2; n++) {
+        const o = 3.7 + rnd() * rnd() * 5, x = p[0] + nx * o * side, z = p[1] + nz * o * side;
+        if (!isBuilt(x, z)) bucket(p[0], p[1]).tuft.push([x, (r.groundAt ? r.groundAt(x, z) : y) - .05, z, rnd() * 6.28, .35 + rnd() * .4]);
+      }
+    }
+  }
+  const carCols = [0xe8e8e8, 0x1d1f22, 0x8a9096, 0x7d0f1a, 0x1c3d6e, 0xc9c9c9, 0x3b4d3a, 0xffffff, 0x5a5f66];
+  const clothes = [0x2b3a55, 0x8b2e2e, 0x3d5a3c, 0xc7a35a, 0x222222, 0xdedede, 0xffd400, 0x0a3d91, 0x6b4a8a];
+  const bodyM = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .35, metalness: .5, envMap: envTex, envMapIntensity: .9 }), glassM = new THREE.MeshStandardMaterial({ color: 0x1a222b, roughness: .1, metalness: .6, envMap: envTex }), tireM = new THREE.MeshLambertMaterial({ color: 0x15161a });
+  const pM = new THREE.MeshLambertMaterial({ color: 0xffffff }), legM = new THREE.MeshLambertMaterial({ color: 0x23272e }), skinM = new THREE.MeshLambertMaterial({ color: 0xd9a27c });
+  for (const gr of groups.values()) {
+    const g = new THREE.Group(); g.userData.c = [gr.cx, gr.cz];
+    if (gr.car.length) {
+      const n = gr.car.length, b = new THREE.InstancedMesh(carGeo.body, bodyM, n), c = new THREE.InstancedMesh(carGeo.cab, glassM, n), wh = new THREE.InstancedMesh(carGeo.wheel, tireM, n * 4);
+      gr.car.forEach(([x, y, z, yaw], k) => {
+        E.set(0, yaw, 0); Q.setFromEuler(E); P.set(x, y, z); M.compose(P, Q, S); b.setMatrixAt(k, M); c.setMatrixAt(k, M); b.setColorAt(k, col.setHex(carCols[Math.floor(rnd() * carCols.length)]));
+        [[.8, 1.35], [-.8, 1.35], [.8, -1.35], [-.8, -1.35]].forEach(([ox, oz], j) => { P.set(x + Math.cos(yaw) * ox + Math.sin(yaw) * oz, y + .32, z - Math.sin(yaw) * ox + Math.cos(yaw) * oz); M.compose(P, Q, S); wh.setMatrixAt(k * 4 + j, M); });
+      });
+      b.castShadow = c.castShadow = true; g.add(b, c, wh);
+    }
+    if (gr.ppl.length) {
+      const n = gr.ppl.length, b = new THREE.InstancedMesh(personGeo.b, pM, n), lg = new THREE.InstancedMesh(personGeo.lg, legM, n * 2), h = new THREE.InstancedMesh(personGeo.h, skinM, n);
+      gr.ppl.forEach(([x, y, z, yaw], k) => {
+        E.set(0, yaw, 0); Q.setFromEuler(E); P.set(x, y, z); S.set(1, .9 + rnd() * .2, 1); M.compose(P, Q, S); b.setMatrixAt(k, M); h.setMatrixAt(k, M); b.setColorAt(k, col.setHex(clothes[Math.floor(rnd() * clothes.length)]));
+        for (const sd of [1, -1]) { const st = (rnd() - .5) * .5; E.set(st * sd, yaw, 0); Q.setFromEuler(E); P.set(x + Math.cos(yaw) * .1 * sd, y, z - Math.sin(yaw) * .1 * sd); M.compose(P, Q, S); lg.setMatrixAt(k * 2 + (sd > 0 ? 0 : 1), M); }
+        S.set(1, 1, 1);
+      });
+      b.castShadow = true; g.add(b, lg, h);
+    }
+    if (gr.tuft.length) {
+      const t = new THREE.InstancedMesh(tuftGeo, tuftMat, gr.tuft.length);
+      gr.tuft.forEach(([x, y, z, a, sc], k) => { E.set(0, a, 0); Q.setFromEuler(E); P.set(x, y, z); S.set(sc, sc * (.8 + rnd() * .5), sc); M.compose(P, Q, S); t.setMatrixAt(k, M); t.setColorAt(k, col.setHSL(.22 + rnd() * .04, .5, .62 + rnd() * .18)); });
+      S.set(1, 1, 1); g.add(t);
+    }
+    w.add(g); (w.userData.chunks ||= []).push(g);
+  }
+}
+
+// Akkers: een lappendeken van percelen met ploegvoren, berekend in de shader
+const fieldMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: groundTex });
+fieldMat.onBeforeCompile = sh => {
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float rur; varying float vRur; varying vec2 vWp;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRur = rur; vWp = (modelMatrix * vec4(position, 1.)).xz;');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+    varying float vRur; varying vec2 vWp;
+    float fh(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*45758.5);}
+    vec3 crop(float k){ return k<.15?vec3(.7,.58,.26):k<.35?vec3(.22,.42,.12):k<.5?vec3(.38,.26,.17):k<.75?vec3(.3,.5,.17):k<.88?vec3(.34,.47,.14):vec3(.58,.5,.27); }`)
+    .replace('#include <color_fragment>', `#include <color_fragment>
+    if (vRur > .01) {
+      float an = .42; mat2 R = mat2(cos(an), -sin(an), sin(an), cos(an)); vec2 q = R * vWp;
+      vec2 cs = vec2(95., 170.); float row = floor(q.y / cs.y); q.x += fh(vec2(row, 3.)) * cs.x;
+      vec2 id = floor(q / cs), f = fract(q / cs);
+      float k = fh(id), dir = fh(id + 7.) > .5 ? q.x : q.y;
+      vec3 cc = crop(k);
+      float fw = fwidth(dir) * .6, st = sin(dir * 1.6); float furrow = 1. - .14 * smoothstep(-.3, .3, st) * (1. - smoothstep(.3, 1.2, fw));
+      cc *= furrow * (.85 + .3 * fh(id + 2.));
+      float edge = min(min(f.x, 1. - f.x) * cs.x, min(f.y, 1. - f.y) * cs.y);
+      cc = mix(vec3(.3, .48, .2), cc, smoothstep(1.5, 3.5, edge));
+      diffuseColor.rgb = mix(diffuseColor.rgb, cc * (.62 + .45 * texture2D(map, vMapUv).g), clamp(vRur, 0., 1.) * .9);
+    }`);
+};
 export function buildCity(r) {
   const w = clearWorld(); seed = 777;
   const d = r.city, G = d.grid, free = !!d.free;
@@ -283,17 +372,24 @@ export function buildCity(r) {
   {
     const v = [], c = [], uv = [], idx = [];
     const g1 = new THREE.Color(0x4d7f35), g2 = new THREE.Color(0x76a04c), pave = new THREE.Color(0xa7a197), tmp = new THREE.Color();
+    // groen (boomgaard, park, sportveld) krijgt gras in plaats van akkers
+    const green = new Set();
+    for (const l of (d.landuse || [])) {
+      let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const q of l.p) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); z0 = Math.min(z0, q[1]); z1 = Math.max(z1, q[1]); }
+      for (let a = Math.floor(x0 / 20); a <= Math.floor(x1 / 20); a++) for (let b = Math.floor(z0 / 20); b <= Math.floor(z1 / 20); b++) if (pip((a + .5) * 20, (b + .5) * 20, l.p)) green.add(a + ',' + b);
+    }
+    const rur = [];
     for (let j = 0; j < G.nz; j++) for (let i = 0; i < G.nx; i++) {
       const x = G.x0 + i * G.s, z = G.z0 + j * G.s; v.push(x, H[j * G.nx + i], z); uv.push(x / 5, z / 5);
       let u = 0; const ci = Math.floor(x / 20), cj = Math.floor(z / 20);
       for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (urban.has((ci + a) + ',' + (cj + b))) u++;
       tmp.copy(g1).lerp(g2, (Math.sin(x * .013) * Math.cos(z * .011) + 1) / 2).lerp(pave, Math.min(1, u / 4) * .92);
-      c.push(tmp.r, tmp.g, tmp.b);
+      c.push(tmp.r, tmp.g, tmp.b); rur.push(u ? 0 : green.has(ci + ',' + cj) ? .12 : 1);
     }
     for (let j = 0; j < G.nz - 1; j++) for (let i = 0; i < G.nx - 1; i++) { const a = j * G.nx + i, b = a + 1, e = a + G.nx, f = e + 1; idx.push(a, e, b, b, e, f); }
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
-    const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, map: groundTex })); m.receiveShadow = true; w.add(m);
+    g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('rur', new THREE.Float32BufferAttribute(rur, 1)); g.setIndex(idx); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, fieldMat); m.receiveShadow = true; w.add(m);
     const far = new THREE.Mesh(new THREE.PlaneGeometry(30000, 30000).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x5f8c42 }));
     far.position.y = Math.min(...G.h) - 4; w.add(far);
   }
@@ -382,7 +478,7 @@ export function buildCity(r) {
     }
   }
   // Straatbomen en lantaarnpalen langs het parcours, plus bomen in open groen
-  const trees = treeSet(9000), lp = lamps(1200);
+  const trees = treeSet(9000), bloom = treeSet(6000, true), lp = lamps(1200);
   for (let s = 0, k = 0; !free && s < r.len; s += 16, k++) {
     const i = Math.floor(s / r.len * r.N), p = r.pts[i], q = r.pts[(i + 2) % r.N], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
     const nx = -(q[1] - p[1]) / l, nz = (q[0] - p[0]) / l;
@@ -403,7 +499,7 @@ export function buildCity(r) {
       const x = l.c === 'orchard' ? x0 + (Math.floor(rnd() * cols) + .5) * sp : x0 + rnd() * (x1 - x0);
       const z = l.c === 'orchard' ? z0 + (Math.floor(rnd() * rows) + .5) * sp * .7 : z0 + rnd() * (z1 - z0);
       if (!pip(x, z, l.p) || isBuilt(x, z) || r.nearest(x, z, 12)[0] < 7) continue;
-      trees.add(x, th(x, z), z, sc * (.85 + rnd() * .3)); k++;
+      (l.c === 'orchard' ? bloom : trees).add(x, th(x, z), z, sc * (.85 + rnd() * .3)); k++;
     }
   }
   for (let t = 0; t < 30000 && trees.meshes[0].count < 2600; t++) {
@@ -412,7 +508,8 @@ export function buildCity(r) {
     const [q] = r.nearest(x, z, 30); if (q < 8) continue;
     trees.add(x, th(x, z), z, .7 + rnd() * .7);
   }
-  w.add(...trees.meshes, ...lp.meshes);
+  w.add(...trees.meshes, ...bloom.meshes, ...lp.meshes);
+  if (!free) addStreetLife(w, r, um, isBuilt);
   scene.fog.near = 160; scene.fog.far = 1200;
 }
 

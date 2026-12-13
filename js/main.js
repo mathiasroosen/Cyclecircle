@@ -6,6 +6,7 @@ import { ROUTES, procRoute, cityRoute, netRoute, at, gradeAt, idxAt } from './ro
 import { FreeRide } from './free.js';
 import { say, kmTxt } from './voice.js';
 import { amb, setAmbience, applyAmbience, rememberFog, updateAmbience } from './weather.js';
+import { zoneColor } from './workout.js';
 import { wo, tickWorkout, updateWorkoutHUD, renderWorkouts, importZwo, startWorkout } from './workout.js';
 import { game, resetGame, tickGame, ghostLap, ghostGap } from './game.js';
 import { rec, startRide, sample, saveCur, finishRide, renderRides, toLatLon, ridesUI } from './rides.js';
@@ -55,7 +56,12 @@ async function loadCity(file) {
   const buf = new Uint8Array(got); let o = 0; for (const c of chunks) { buf.set(c, o); o += c.length; }
   return cityData[file] = JSON.parse(new TextDecoder().decode(buf));
 }
-function showLoad(t) { const el = $('load'); if (t) { el.textContent = t; el.classList.add('show'); } else el.classList.remove('show'); }
+function showLoad(t) {
+  const el = $('load');
+  if (t) { $('loadT').textContent = t; el.classList.add('show'); el.classList.remove('out'); }
+  else if (el.classList.contains('splash')) { el.classList.add('out'); document.body.classList.add('ready'); setTimeout(() => { el.classList.remove('splash', 'out', 'show'); }, 650); }
+  else el.classList.remove('show');
+}
 const tick = () => new Promise(r => setTimeout(r, 30));
 
 async function setWorld(id) {
@@ -148,6 +154,8 @@ function updateHUD() {
   $('vP').textContent = Math.round(p3);
   $('vWkg').textContent = fmt(p3 / cfg.weight, 1);
   updateWorkoutHUD(p3);
+  { const f = p3 / cfg.ftp, lim = [.55, .75, .9, 1.05, 1.2]; let z = 0; while (z < 5 && f >= lim[z]) z++; const zc = zoneColor([.4, .65, .82, .97, 1.12, 1.4][z]);
+    const pw = $('pw'); pw.style.setProperty('--zc', zc); $('zl').textContent = 'Z' + (z + 1); [...$('zbar').children].forEach((el, i) => el.classList.toggle('on', i === z)); }
   $('vAvg').textContent = 'gem. ' + (elapsed > 1 ? Math.round(energy / elapsed) : 0) + ' W';
   $('vC').textContent = Math.round(live.cadence);
   $('vH').textContent = live.hr && now - live.hrAt < 6000 ? live.hr : '--';
@@ -381,7 +389,7 @@ function frame(now) {
   if (route.google) {
     if (now - gOffT > 150) { gOffT = now; const gy = googleMod.googleGround(a.x, a.z); if (gy != null) { const tgt = gy - a.y; gOff = gOff == null ? tgt : gOff + (tgt - gOff) * .25; } }
     y = a.y + (gOff ?? 0);
-    if (gOff == null) showLoad('Google 3D laden…'); else if ($('load').textContent.startsWith('Google')) showLoad('');
+    if (gOff == null) showLoad('Google 3D laden…'); else if ($('loadT').textContent.startsWith('Google') && $('load').classList.contains('show')) showLoad('');
   }
   rider.position.set(a.x, y + .18, a.z);
   E.set(-Math.atan(g), yaw, leanRider(rider, yaw, speed, dt), 'YXZ'); rider.quaternion.setFromEuler(E);

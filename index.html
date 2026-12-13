@@ -26,7 +26,8 @@
 
 <!-- Linksboven: vermogen, hartslag, cadans -->
 <section id="pw" class="glass">
-  <div class="big"><b class="num" id="vP">0</b><small>W</small></div>
+  <div class="big"><b class="num" id="vP">0</b><small>W</small><span class="zl" id="zl">Z1</span></div>
+  <div class="zbar" id="zbar"><i></i><i></i><i></i><i></i><i></i><i></i></div>
   <div class="sub"><b class="num" id="vWkg">0,0</b><small>W/kg</small><em class="num" id="vAvg">gem. 0 W</em></div>
   <div class="row2">
     <div><b class="num hr" id="vH">--</b><small>bpm</small></div>
@@ -97,11 +98,11 @@
 
 <div id="credit"></div>
 <div id="toast"></div>
-<div id="load" class="glass show">Cyclecircle laden…</div>
+<div id="load" class="glass show splash"><div class="splashIn"><svg class="logo" viewBox="0 0 220 44" aria-label="Cyclecircle"><circle cx="22" cy="22" r="17" fill="none" stroke="#fff" stroke-width="4" opacity=".9"/><path d="M22 5a17 17 0 0 1 16.2 11.8" fill="none" stroke="#ff6a13" stroke-width="4.5" stroke-linecap="round"/><circle cx="22" cy="22" r="4" fill="#ff6a13"/><path d="M22 22 L33 12" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/><text x="48" y="31" font-family="Barlow Condensed,sans-serif" font-weight="800" font-style="italic" font-size="29" letter-spacing=".5" fill="#fff">CYCLE<tspan fill="#ff6a13">CIRCLE</tspan></text></svg><div class="spin"></div><span id="loadT">Laden…</span></div></div>
 
 <dialog id="dlg">
   <div class="dlg">
-    <header><h2>Cyclecircle</h2><button id="cClose" aria-label="Sluiten">Sluiten</button></header>
+    <header><h2><svg class="logo" viewBox="0 0 220 44" aria-label="Cyclecircle"><circle cx="22" cy="22" r="17" fill="none" stroke="#fff" stroke-width="4" opacity=".9"/><path d="M22 5a17 17 0 0 1 16.2 11.8" fill="none" stroke="#ff6a13" stroke-width="4.5" stroke-linecap="round"/><circle cx="22" cy="22" r="4" fill="#ff6a13"/><path d="M22 22 L33 12" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/><text x="48" y="31" font-family="Barlow Condensed,sans-serif" font-weight="800" font-style="italic" font-size="29" letter-spacing=".5" fill="#fff">CYCLE<tspan fill="#ff6a13">CIRCLE</tspan></text></svg></h2><button id="cClose" aria-label="Sluiten">Sluiten</button></header>
     <div class="tabs" role="tablist">
       <button class="tab on" data-t="tVerb">Verbinden</button>
       <button class="tab" data-t="tWereld">Wereld</button>
