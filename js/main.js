@@ -45,8 +45,19 @@ const WORLDS = [
   ...ROUTES.map((r, i) => ({ id: i, name: r.name, info: ['Glooiend · 8 km', 'Vlak · 6 km', 'Bergen · 10 km'][i] })),
 ];
 
+// per plaats één kaart, met de keuze eigen 3D of Google 3D
+const PLACES = [
+  { n: 'Sint-Truiden', d: 'Stadslus van 7 km langs Stayen', o: [[3, 'Eigen 3D'], [4, 'Google 3D']] },
+  { n: 'Haspengouw', d: '45 km door Borgloon, Heers en Gingelom', o: [[5, 'Eigen 3D'], [6, 'Google 3D']] },
+  { n: 'Tongeren', d: '50 km via Borgloon naar de Basiliek', o: [[9, 'Eigen 3D'], [10, 'Google 3D']] },
+  { n: 'Ronde van Vlaanderen', d: '35 km over Oude Kwaremont, Paterberg en Koppenberg', o: [[13, 'Eigen 3D'], [14, 'Google 3D']] },
+  { n: 'Mont Ventoux', d: '54 km, 1580 hoogtemeters vanuit Bédoin', o: [[11, 'Eigen 3D'], [12, 'Google 3D']] },
+  { n: 'Vrij rijden', d: 'Kies zelf je afslagen in Sint-Truiden', o: [[7, 'Eigen 3D'], [8, 'Google 3D']] },
+  { n: 'Oefenparcours', d: 'Verzonnen lussen, laden meteen', o: ROUTES.map((r, i) => [i, r.name]) },
+];
+
 let route = null, dist = 0, speed = 0, pedal = 0, camYaw = null, riding = false, elapsed = 0, rideStart = 0, climb = 0, lastY = null;
-let energy = 0, gOff = null, gOffT = 0, free = null;
+let energy = 0, gOff = null, gOffT = 0, gStartT = 0, free = null;
 const KITS = { kanarie: [0xffd400, 0x0a3d91, 0x0a3d91], oranje: [0xff6a13, 0x0b1620, 0x111318], wit: [0xf4f4f4, 0xd7263d, 0xd7263d], zwart: [0x15181c, 0xffd400, 0xffd400], blauw: [0x0c8fd6, 0xffffff, 0xff6a13] };
 let rider = buildRider(...(KITS[store.get('kit', 'kanarie')] || KITS.kanarie)); scene.add(rider);
 // Meerijders (pace partners) met vast vermogen per kg
@@ -104,7 +115,7 @@ async function setWorld(id) {
         clearWorld();
         const flat = googleMod.startGoogle(scene, cam, renderer, cfg.gkey, netRoute(d), cfg.quality);
         coords = []; let k = 0; for (const e of d.edges) { coords.push(e.p.map(() => flat[k++])); }
-        net = netRoute(d, coords); sun.castShadow = false; gOff = null; scene.fog.near = 600; scene.fog.far = 6000;
+        net = netRoute(d, coords); sun.castShadow = false; gOff = null; gStartT = 0; googleMod.google.failed = false; scene.fog.near = 600; scene.fog.far = 6000;
         buildStadium(W.world, net, true);
         net.groundAt = (x, z) => { const [q, bi] = net.nearest(x, z, 40); return bi >= 0 ? net.h[bi] : 50; };
       } else {
@@ -125,7 +136,7 @@ async function setWorld(id) {
         const base = cityRoute(d);
         const pts = googleMod.startGoogle(scene, cam, renderer, cfg.gkey, base, cfg.quality, d.o);
         route = cityRoute({ ...d, pts: d.pts.map((p, i) => [pts[i][0], pts[i][1], p[2]]) });
-        route.google = true; route.groundAt = () => null; sun.castShadow = false; gOff = null;
+        route.google = true; route.groundAt = () => null; sun.castShadow = false; gOff = null; gStartT = 0; googleMod.google.failed = false;
         scene.fog.near = 600; scene.fog.far = 6000;
         buildStadium(W.world, route, true);
       } else {
@@ -380,8 +391,9 @@ const homeOpen = () => $('home').classList.contains('show');
 let homeMode = store.get('homeMode', 'vrij');
 const WBG = w => w.google ? 'linear-gradient(135deg,#0f5960,#1f8a7a 60%,#7cc4a0)' : w.free ? 'linear-gradient(135deg,#123a6b,#2a6fc0 60%,#62b0e8)' : /Haspengouw/.test(w.name) ? 'linear-gradient(135deg,#2f5d22,#5f9a3a 55%,#f3c6d6)' : /Tongeren/.test(w.name) ? 'linear-gradient(135deg,#5a4320,#a8823e 60%,#e8cf8a)' : w.file ? 'linear-gradient(135deg,#5a2618,#b4644a 55%,#ffd400)' : 'linear-gradient(135deg,#2c2450,#5c4aa0 60%,#a89be0)';
 function renderHome() {
-  $('hWorlds').innerHTML = WORLDS.map(w => `<button class="hw${w.id === cfg.route ? ' on' : ''}" data-id="${w.id}" style="--bg:${WBG(w)}"><em>${w.google ? 'Google 3D' : w.free ? 'Vrij rijden' : w.file ? 'Echte kaart' : 'Verzonnen'}</em><b>${w.name}</b><span>${w.info}</span></button>`).join('');
-  $('hWorlds').querySelectorAll('.hw').forEach(b => b.onclick = () => { const id = +b.dataset.id; if (id !== cfg.route) setWorld(id).then(renderHome); else renderHome(); });
+  $('hWorlds').innerHTML = PLACES.map(pl => { const sel = pl.o.find(o => o[0] === cfg.route), w0 = WORLDS.find(w => w.id === (sel || pl.o[0])[0]) || {};
+    return `<div class="hw${sel ? ' on' : ''}" style="--bg:${WBG(w0)}"><b>${pl.n}</b><span>${pl.d}</span><div class="seg">${pl.o.map(([id, l]) => `<button data-id="${id}"${id === cfg.route ? ' class="on"' : ''}>${l}</button>`).join('')}</div></div>`; }).join('');
+  $('hWorlds').querySelectorAll('.seg button').forEach(b => b.onclick = () => { const id = +b.dataset.id; if (id !== cfg.route) setWorld(id).then(renderHome); else renderHome(); });
   const wd = WORLDS.find(w => w.id === cfg.route) || {};
   $('hStartL').style.display = wd.free ? '' : 'none';
   document.querySelectorAll('.seg3 button').forEach(b => b.classList.toggle('on', b.dataset.m === homeMode));
@@ -517,6 +529,8 @@ function frame(now) {
   if (route.google) {
     if (now - gOffT > 150) { gOffT = now; const gy = googleMod.googleGround(a.x, a.z); if (gy != null) { const tgt = gy - a.y; gOff = gOff == null ? tgt : gOff + (tgt - gOff) * .25; } }
     y = a.y + (gOff ?? 0);
+    if (!gStartT) gStartT = now;
+    if (now - gStartT > 25000 && !googleMod.google.failed && (gOff == null || !googleMod.googleVisible())) googleMod.google.onFail(new Error('na 25 s nog geen beeld'));
     if (gOff == null) showLoad('Google 3D laden…'); else if ($('loadT').textContent.startsWith('Google') && $('load').classList.contains('show')) showLoad('');
   }
   rider.position.set(a.x, y + .18, a.z);
@@ -590,6 +604,13 @@ $('bPause').onclick = () => setRiding(!riding);
 document.addEventListener('pointerdown', () => audio.unlock(), { once: false, passive: true });
 $('bMenu').onclick = () => $('dlg').showModal();
 $('cClose').onclick = () => $('dlg').close();
+// HUD-blokken onder elkaar zetten op basis van de echte hoogte (scherm- en lettergrootte verschillen per toestel)
+function layoutHud() {
+  const pw = $('pw').getBoundingClientRect(), gb = $('gradeBox');
+  gb.style.top = Math.round(pw.bottom + 10) + 'px';
+  const g = gb.getBoundingClientRect(); $('wo').style.top = Math.round(g.bottom + 8) + 'px';
+}
+addEventListener('resize', layoutHud); setInterval(layoutHud, 1500); setTimeout(layoutHud, 300);
 $('cEnd').onclick = async () => {
   setRiding(false); const ok = await endRide(true);
   if (!ok) toast('Rit was te kort om te bewaren (minder dan 30 seconden).', 4000);
@@ -609,8 +630,8 @@ $('dMinus').onclick = () => setDemoTarget(-20);
 $('dPlus').onclick = () => setDemoTarget(20);
 
 function renderWorlds() {
-  $('worlds').innerHTML = WORLDS.map(w => `<button class="world${w.id === cfg.route ? ' on' : ''}" data-id="${w.id}"><b>${w.name}</b><span>${w.info}</span></button>`).join('');
-  $('worlds').querySelectorAll('.world').forEach(b => b.onclick = () => { $('dlg').close(); setRiding(false); setWorld(+b.dataset.id); });
+  $('worlds').innerHTML = PLACES.map(pl => `<div class="place${pl.o.some(o => o[0] === cfg.route) ? ' on' : ''}"><b>${pl.n}</b><span>${pl.d}</span><div class="seg">${pl.o.map(([id, l]) => `<button data-id="${id}"${id === cfg.route ? ' class="on" aria-pressed="true"' : ''}>${l}</button>`).join('')}</div></div>`).join('');
+  $('worlds').querySelectorAll('.seg button').forEach(b => b.onclick = () => { $('dlg').close(); setRiding(false); setWorld(+b.dataset.id); });
 }
 $('iStart').value = store.get('start', 0); $('iStart').onchange = e => { store.set('start', +e.target.value); if (free) { $('dlg').close(); setRiding(false); setWorld(cfg.route); } };
 $('iKey').value = cfg.gkey; $('iKey').onchange = e => { cfg.gkey = e.target.value.trim(); store.set('gkey', cfg.gkey); };

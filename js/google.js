@@ -27,7 +27,7 @@ export function startGoogle(scene, cam, renderer, key, route, quality = 'hoog', 
   tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
   tiles.registerPlugin(new TileCompressionPlugin());
   tiles.registerPlugin(new UnloadTilesPlugin());
-  tiles.errorTarget = quality === 'hoog' ? 5 : quality === 'laag' ? 12 : 8; // lager = scherper dichtbij
+  tiles.errorTarget = quality === 'hoog' ? 8 : quality === 'laag' ? 16 : 12; // lager = scherper, maar te laag laat de tegelcache vollopen (dan blijft het beeld leeg)
   tiles.setCamera(cam);
   tiles.setResolutionFromRenderer(cam, renderer);
 
@@ -82,10 +82,13 @@ export function updateGoogle(cam, renderer) {
 export function googleGround(x, z) {
   if (!google.active) return null;
   ray.set(new THREE.Vector3(x, 6000, z), DOWN);
-  const hit = ray.intersectObject(google.tiles.group, true)[0];
-  return hit ? hit.point.y : null;
+  // alleen zichtbare tegels: de raycaster raakt ook verborgen (grovere) tegels
+  for (const h of ray.intersectObject(google.tiles.group, true)) { let o = h.object, vis = true; while (o) { if (!o.visible) { vis = false; break; } o = o.parent; } if (vis) return h.point.y; }
+  return null;
 }
 
+// aantal tegels dat nu echt getoond wordt (0 = leeg beeld)
+export const googleVisible = () => (google.tiles && google.tiles.visibleTiles ? google.tiles.visibleTiles.size : 0);
 export function googleCredits() {
   if (!google.tiles) return '';
   const a = google.tiles.getAttributions().filter(x => x.type === 'string').map(x => x.value);

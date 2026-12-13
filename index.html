@@ -122,15 +122,17 @@
 
 <dialog id="dlg">
   <div class="dlg">
-    <header><h2><svg class="logo" viewBox="0 0 220 44" aria-label="Cyclecircle"><circle cx="22" cy="22" r="17" fill="none" stroke="#fff" stroke-width="4" opacity=".9"/><path d="M22 5a17 17 0 0 1 16.2 11.8" fill="none" stroke="#ff6a13" stroke-width="4.5" stroke-linecap="round"/><circle cx="22" cy="22" r="4" fill="#ff6a13"/><path d="M22 22 L33 12" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/><text x="48" y="31" font-family="Barlow Condensed,sans-serif" font-weight="800" font-style="italic" font-size="29" letter-spacing=".5" fill="#fff">CYCLE<tspan fill="#ff6a13">CIRCLE</tspan></text></svg></h2><div class="row" style="margin:0;flex-wrap:nowrap"><button id="cHome">Startscherm</button><button id="cClose" aria-label="Sluiten">Sluiten</button></div></header>
+    <header><h2><svg class="logo" viewBox="0 0 220 44" aria-label="Cyclecircle"><circle cx="22" cy="22" r="17" fill="none" stroke="#fff" stroke-width="4" opacity=".9"/><path d="M22 5a17 17 0 0 1 16.2 11.8" fill="none" stroke="#ff6a13" stroke-width="4.5" stroke-linecap="round"/><circle cx="22" cy="22" r="4" fill="#ff6a13"/><path d="M22 22 L33 12" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/><text x="48" y="31" font-family="Barlow Condensed,sans-serif" font-weight="800" font-style="italic" font-size="29" letter-spacing=".5" fill="#fff">CYCLE<tspan fill="#ff6a13">CIRCLE</tspan></text></svg></h2><div class="hact"><button id="cHome"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7M6 9.5V20h12V9.5"/></svg><span>Startscherm</span></button><button id="cClose" class="x" aria-label="Menu sluiten"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></header>
+    <div class="dbody">
     <div class="tabs" role="tablist">
-      <button class="tab on" data-t="tVerb">Verbinden</button>
-      <button class="tab" data-t="tWereld">Wereld</button>
-      <button class="tab" data-t="tTrain">Training</button>
-      <button class="tab" data-t="tRit">Ritten</button>
-      <button class="tab" data-t="tMuziek">Muziek</button>
-      <button class="tab" data-t="tInst">Instellingen</button>
+      <button class="tab on" data-t="tVerb"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10-5 5V2l5 5L7 17"/></svg><span>Verbinden</span></button>
+      <button class="tab" data-t="tWereld"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg><span>Wereld</span></button>
+      <button class="tab" data-t="tTrain"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l5-6 4 4 4-7 5 9"/></svg><span>Training</span></button>
+      <button class="tab" data-t="tRit"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="17" r="3.5"/><circle cx="18" cy="17" r="3.5"/><path d="M6 17l4-8h5l3 8M10 9l-1-3H7"/></svg><span>Ritten</span></button>
+      <button class="tab" data-t="tMuziek"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg><span>Muziek</span></button>
+      <button class="tab" data-t="tInst"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span>Instellingen</span></button>
     </div>
+    <div class="panes">
 
     <div class="pane on" id="tVerb">
       <p>Sluit eerst de app van Sense Sports, anders houdt die de Bluetooth-verbinding vast.</p>
@@ -208,6 +210,7 @@
       </div>
       <div class="row"><button id="cFull">Volledig scherm</button></div>
     </div>
+    </div></div>
   </div>
 </dialog>
 
