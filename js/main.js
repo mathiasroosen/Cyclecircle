@@ -115,7 +115,7 @@ async function setWorld(id) {
         clearWorld();
         const flat = googleMod.startGoogle(scene, cam, renderer, cfg.gkey, netRoute(d), cfg.quality);
         coords = []; let k = 0; for (const e of d.edges) { coords.push(e.p.map(() => flat[k++])); }
-        net = netRoute(d, coords); sun.castShadow = false; gOff = null; gStartT = 0; googleMod.google.failed = false; scene.fog.near = 600; scene.fog.far = 6000;
+        net = netRoute(d, coords); sun.castShadow = false; gOff = null; gStartT = 0; googleMod.google.failed = false; scene.fog.near = 900; scene.fog.far = 2500;
         buildStadium(W.world, net, true);
         net.groundAt = (x, z) => { const [q, bi] = net.nearest(x, z, 40); return bi >= 0 ? net.h[bi] : 50; };
       } else {
@@ -137,7 +137,7 @@ async function setWorld(id) {
         const pts = googleMod.startGoogle(scene, cam, renderer, cfg.gkey, base, cfg.quality, d.o);
         route = cityRoute({ ...d, pts: d.pts.map((p, i) => [pts[i][0], pts[i][1], p[2]]) });
         route.google = true; route.groundAt = () => null; sun.castShadow = false; gOff = null; gStartT = 0; googleMod.google.failed = false;
-        scene.fog.near = 600; scene.fog.far = 6000;
+        scene.fog.near = 900; scene.fog.far = 2500;
         buildStadium(W.world, route, true);
       } else {
         showLoad('Stad opbouwen…'); await tick();

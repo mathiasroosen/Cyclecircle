@@ -1,5 +1,5 @@
 // Cyclecircle service worker: snel opstarten en zonder internet blijven werken
-const APP = 'cc-app-v7', DATA = 'cc-data-v1', LIBS = 'cc-libs-v1';
+const APP = 'cc-app-v8', DATA = 'cc-data-v1', LIBS = 'cc-libs-v1';
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(APP).then(c => c.addAll(['./', 'index.html', 'app.css', 'manifest.webmanifest', 'icon-192.png'])).catch(() => {}));
   self.skipWaiting();

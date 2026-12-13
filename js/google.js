@@ -11,6 +11,10 @@ const ST = [50.8166, 5.1866];
 const D2R = Math.PI / 180;
 
 export const google = { tiles: null, active: false };
+// Aparte camera voor het tegelbeheer met een korte zichtafstand: anders vraagt de horizon zoveel
+// tegels dat de cache (400 MB) volloopt en alles op het grofste niveau blijft hangen.
+const TILE_FAR = 2600;
+let tileCam = null;
 const ray = new THREE.Raycaster(); ray.firstHitOnly = true;
 const DOWN = new THREE.Vector3(0, -1, 0);
 
@@ -18,7 +22,7 @@ export function startGoogle(scene, cam, renderer, key, route, quality = 'hoog', 
   // Eén tegelset per sessie hergebruiken: elke nieuwe set kost een root-aanvraag (dagquotum)
   let tiles = google.tiles;
   if (tiles) {
-    setFrame(tiles, origin); scene.add(tiles.group); google.active = true; tiles.setCamera(cam);
+    setFrame(tiles, origin); scene.add(tiles.group); google.active = true;
     return mapRoute(route);
   }
   tiles = new TilesRenderer();
@@ -28,8 +32,8 @@ export function startGoogle(scene, cam, renderer, key, route, quality = 'hoog', 
   tiles.registerPlugin(new TileCompressionPlugin());
   tiles.registerPlugin(new UnloadTilesPlugin());
   tiles.errorTarget = quality === 'hoog' ? 8 : quality === 'laag' ? 16 : 12; // lager = scherper, maar te laag laat de tegelcache vollopen (dan blijft het beeld leeg)
-  tiles.setCamera(cam);
-  tiles.setResolutionFromRenderer(cam, renderer);
+  tileCam = cam.clone(); tiles.setCamera(tileCam);
+  tiles.setResolutionFromRenderer(tileCam, renderer);
 
   // Lokaal assenstelsel: x = oost, y = omhoog, z = zuid, oorsprong op de Grote Markt
   google.tiles = tiles; setFrame(tiles, origin);
@@ -74,7 +78,8 @@ export function stopGoogle(scene) {
 export function updateGoogle(cam, renderer) {
   if (!google.active) return;
   cam.updateMatrixWorld();
-  google.tiles.setResolutionFromRenderer(cam, renderer);
+  tileCam.copy(cam); tileCam.far = Math.min(cam.far, TILE_FAR); tileCam.updateProjectionMatrix(); tileCam.updateMatrixWorld();
+  google.tiles.setResolutionFromRenderer(tileCam, renderer);
   google.tiles.update();
 }
 
