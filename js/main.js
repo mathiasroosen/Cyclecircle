@@ -298,6 +298,16 @@ function raceHUD() {
 }
 $('cRace').onclick = () => startRace(+$('iRaceKm').value, $('iRaceLvl').value);
 
+/* ---------- camera ---------- */
+const CAMS = { achter: { n: 'Achter de renner', v: [5.2, 2.4, 14, 1.1] }, dicht: { n: 'Dichtbij', v: [3, 1.5, 10, 1.1] }, eerste: { n: 'Eerste persoon', v: [0, 0, 0, 0] }, drone: { n: 'Drone', v: [16, 11, 6, 0] }, tv: { n: 'Tv-beeld', v: [0, 0, 0, 0] } };
+let camMode = CAMS[store.get('cam', 'achter')] ? store.get('cam', 'achter') : 'achter', camNameT = 0;
+function nextCam() {
+  const k = Object.keys(CAMS); camMode = k[(k.indexOf(camMode) + 1) % k.length]; store.set('cam', camMode);
+  const el = $('camName'); el.textContent = CAMS[camMode].n; el.classList.add('show'); clearTimeout(camNameT); camNameT = setTimeout(() => el.classList.remove('show'), 1200);
+}
+$('bCam').onclick = nextCam;
+addEventListener('keydown', e => { if ((e.key === 'c' || e.key === 'C') && !e.target.closest('input,select,textarea')) nextCam(); });
+
 /* ---------- hoofdlus ---------- */
 function resize() { renderer.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); drawProfileBase(); drawMiniBase(); }
 addEventListener('resize', resize);
@@ -365,10 +375,18 @@ function frame(now) {
   // camera achter de renner
   if (camYaw == null) camYaw = yaw;
   let dy = yaw - camYaw; while (dy > Math.PI) dy -= 6.283; while (dy < -Math.PI) dy += 6.283; camYaw += dy * Math.min(1, dt * 2.2);
-  const cd = route.city ? 5.2 : 6.5, ch = route.city ? 2.4 : 2.3;
-  const back = at(route, dist - cd);
-  cam.position.set(a.x - Math.sin(camYaw) * cd, Math.max(back.y, a.y) + (y - a.y) + ch, a.z - Math.cos(camYaw) * cd);
-  const ahead = at(route, dist + 14); cam.lookAt(ahead.x, ahead.y + (y - a.y) + 1.1, ahead.z);
+  const V = CAMS[camMode].v, gy = y - a.y; rider.visible = camMode !== 'eerste';
+  if (camMode === 'eerste') {
+    const ahead = at(route, dist + 12); cam.position.set(a.x + Math.sin(yaw) * .25, y + 1.55, a.z + Math.cos(yaw) * .25); cam.lookAt(ahead.x, ahead.y + gy + 1.35, ahead.z);
+  } else if (camMode === 'tv') {
+    const ang = camYaw + Math.PI / 2 + Math.sin(t * .05) * .9, R = 7.5;
+    cam.position.set(a.x + Math.sin(ang) * R, y + 1.8, a.z + Math.cos(ang) * R); cam.lookAt(a.x, y + 1, a.z);
+  } else {
+    const cd = V[0] * (route.city || camMode !== 'achter' ? 1 : 1.25), ch = V[1];
+    const back = at(route, dist - cd);
+    cam.position.set(a.x - Math.sin(camYaw) * cd, Math.max(back.y, a.y) + gy + ch, a.z - Math.cos(camYaw) * cd);
+    const ahead = at(route, dist + V[2]); cam.lookAt(ahead.x, ahead.y + gy + V[3], ahead.z);
+  }
   followSun(rider.position);
   if (now - cullT > 500) { cullT = now; W.cullChunks(rider.position, cfg.quality === 'hoog' ? 1300 : 900); }
   // matchdag op Stayen

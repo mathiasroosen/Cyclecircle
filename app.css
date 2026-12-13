@@ -203,3 +203,7 @@ label.btn{display:inline-flex;align-items:center;justify-content:center;cursor:p
 #cd.show{display:block}
 body:has(#race.show) #gap{display:none}
 #tTrain h3{margin:14px 0 0;font:700 18px "Barlow Condensed",sans-serif;letter-spacing:.03em;text-transform:uppercase}
+
+#bCam{right:calc(66px + var(--sr))}
+#camName{position:fixed;left:50%;top:45%;transform:translate(-50%,-50%);padding:8px 18px;font-weight:700;display:none;pointer-events:none}
+#camName.show{display:block}
