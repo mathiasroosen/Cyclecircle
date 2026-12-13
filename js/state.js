@@ -42,7 +42,8 @@ export const cfg = {
   lvl: store.get('lvl', 5),
   route: store.get('route', 3),
   sim: store.get('sim', false),
-  gkey: store.get('gkey', ''),
+  // Sleutel van project cyclecircle-517616: alleen Map Tiles API en alleen op mathiasroosen.github.io
+  gkey: store.get('gkey', '') || 'AIzaSyC9hJReufeAkkzH4WHdiMuXmM9ex1rVVHI',
   quality: store.get('quality', 'hoog'),
   spClient: store.get('spClient', ''),
 };
