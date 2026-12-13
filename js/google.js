@@ -1,0 +1,79 @@
+// Google Photorealistic 3D Tiles: echte 3D-stad (eigen API-sleutel nodig)
+import * as THREE from 'three';
+import { TilesRenderer } from '3d-tiles-renderer';
+import { GoogleCloudAuthPlugin, GLTFExtensionsPlugin, TileCompressionPlugin, UnloadTilesPlugin } from '3d-tiles-renderer/plugins';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { log } from './state.js';
+
+// Moet gelijk zijn aan tools/prep.py
+const LAT0 = 50.8166, LON0 = 5.1866, KX = 111320 * Math.cos(LAT0 * Math.PI / 180), KZ = 110574;
+const D2R = Math.PI / 180;
+
+export const google = { tiles: null, active: false };
+const ray = new THREE.Raycaster(); ray.firstHitOnly = true;
+const DOWN = new THREE.Vector3(0, -1, 0);
+
+export function startGoogle(scene, cam, renderer, key, route) {
+  stopGoogle(scene);
+  const tiles = new TilesRenderer();
+  tiles.registerPlugin(new GoogleCloudAuthPlugin({ apiToken: key, autoRefreshToken: true }));
+  const draco = new DRACOLoader().setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/libs/draco/gltf/');
+  tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
+  tiles.registerPlugin(new TileCompressionPlugin());
+  tiles.registerPlugin(new UnloadTilesPlugin());
+  tiles.errorTarget = 8;
+  tiles.setCamera(cam);
+  tiles.setResolutionFromRenderer(cam, renderer);
+
+  // Lokaal assenstelsel: x = oost, y = omhoog, z = zuid, oorsprong op de Grote Markt
+  const enu = new THREE.Matrix4();
+  tiles.ellipsoid.getEastNorthUpFrame(LAT0 * D2R, LON0 * D2R, 0, enu);
+  const rot = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
+  const toLocal = rot.multiply(enu.clone().invert());
+  tiles.group.matrixAutoUpdate = false;
+  tiles.group.matrix.copy(toLocal);
+  tiles.group.updateMatrixWorld(true);
+  scene.add(tiles.group);
+
+  tiles.addEventListener('load-error', e => log('Google-tegel fout: ' + (e.error && e.error.message)));
+  google.tiles = tiles; google.active = true; google.toLocal = toLocal;
+
+  // Parcourspunten exact omzetten naar het Google-assenstelsel
+  const v = new THREE.Vector3();
+  const pts = route.pts.map(([x, z]) => {
+    const lon = x / KX + LON0, lat = -z / KZ + LAT0;
+    tiles.ellipsoid.getCartographicToPosition(lat * D2R, lon * D2R, 0, v);
+    v.applyMatrix4(toLocal);
+    return [v.x, v.z];
+  });
+  google.offset = null;
+  return pts;
+}
+
+export function stopGoogle(scene) {
+  if (!google.tiles) return;
+  scene.remove(google.tiles.group);
+  google.tiles.dispose();
+  google.tiles = null; google.active = false;
+}
+
+export function updateGoogle(cam, renderer) {
+  if (!google.tiles) return;
+  cam.updateMatrixWorld();
+  google.tiles.setResolutionFromRenderer(cam, renderer);
+  google.tiles.update();
+}
+
+// Hoogte van de echte grond onder (x, z), of null als er nog geen tegel is
+export function googleGround(x, z) {
+  if (!google.tiles) return null;
+  ray.set(new THREE.Vector3(x, 2000, z), DOWN);
+  const hit = ray.intersectObject(google.tiles.group, true)[0];
+  return hit ? hit.point.y : null;
+}
+
+export function googleCredits() {
+  if (!google.tiles) return '';
+  const a = google.tiles.getAttributions().filter(x => x.type === 'string').map(x => x.value);
+  return 'Google' + (a.length ? ' · ' + a.join(' · ') : '');
+}

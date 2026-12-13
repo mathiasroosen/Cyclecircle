@@ -1,0 +1,52 @@
+// Gedeelde toestand en kleine hulpfuncties
+export const $ = id => document.getElementById(id);
+export const fmt = (n, d = 0) => n.toLocaleString('nl-NL', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+const logLines = [];
+export function log(t) {
+  const ts = new Date().toLocaleTimeString('nl-NL');
+  logLines.push(ts + '  ' + t);
+  if (logLines.length > 120) logLines.shift();
+  const el = $('log');
+  if (el) { el.textContent = logLines.join('\n'); el.scrollTop = 1e9; }
+  console.log(t);
+}
+
+let toastT;
+export function toast(msg, ms = 5000) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+export function setChip(id, state, text) {
+  const el = $(id);
+  el.className = 'chip ' + (state || '');
+  el.querySelector('span').textContent = text;
+}
+
+export const store = {
+  get(k, d) { try { const v = localStorage.getItem('cc_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('cc_' + k, JSON.stringify(v)); } catch (e) { } },
+};
+
+// Live sensordata
+export const live = { power: 0, cadence: 0, hr: 0, src: '', powerAt: 0, cadAt: 0, hrAt: 0, hasPower: false, demo: false };
+
+// Instellingen
+export const cfg = {
+  weight: store.get('weight', 76),      // renner (kg)
+  bike: 10,                             // fiets (kg)
+  lvl: store.get('lvl', 5),
+  route: store.get('route', 3),
+  sim: store.get('sim', false),
+  gkey: store.get('gkey', ''),
+  quality: store.get('quality', 'hoog'),
+  spClient: store.get('spClient', ''),
+};
+
+export function estPower(cad) {
+  return cad < 5 ? 0 : cad * (0.6 + 0.25 * cfg.lvl) * (0.7 + 0.3 * cad / 90);
+}
