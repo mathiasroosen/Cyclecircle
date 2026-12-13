@@ -1,6 +1,7 @@
 // Segmenten met persoonlijke records en een spookrenner van je beste ronde
 import { $, fmt, toast, store } from './state.js';
 import { rec } from './rides.js';
+import { say } from './voice.js';
 const flag = k => { if (rec.cur) rec.cur.flags[k] = true; };
 
 const tfmt = s => { s = Math.max(0, s); const m = Math.floor(s / 60), r = s - m * 60; return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1); };
@@ -53,7 +54,7 @@ export function tickGame(r, lap, t, riding) {
   const k = Math.floor(lap / 25); if (game.lapTrace.length <= k) game.lapTrace[k] = t - game.lapStartT;
   // segmenten
   if (!game.active) {
-    for (const s of game.segs) if (prev != null && prev < s.a && lap >= s.a && lap - s.a < 60) { game.active = { s, t0: t, pr: store.get('pr:' + game.key + ':' + s.name, null) }; break; }
+    for (const s of game.segs) if (prev != null && prev < s.a && lap >= s.a && lap - s.a < 60) { game.active = { s, t0: t, pr: store.get('pr:' + game.key + ':' + s.name, null) }; say(s.name + '. Go!', 2); break; }
   } else {
     const A = game.active;
     if (lap >= A.s.b || (prev != null && lap < prev - 100)) { // klaar (of rondegrens)
@@ -74,7 +75,7 @@ export function tickGame(r, lap, t, riding) {
 }
 function segDone(A, t) {
   const tt = t - A.t0, key = 'pr:' + game.key + ':' + A.s.name;
-  if (!A.pr || tt < A.pr) { store.set(key, tt); if (A.pr) flag('pr'); toast((A.pr ? 'Nieuw record! ' : 'Eerste tijd gezet: ') + A.s.name + ' in ' + tfmt(tt) + (A.pr ? ' (' + (tt - A.pr).toFixed(1).replace('.', ',') + ' s)' : ''), 5000); }
+  if (!A.pr || tt < A.pr) { store.set(key, tt); if (A.pr) flag('pr'); say((A.pr ? 'Nieuw record! ' : '') + Math.round(tt) + ' seconden.', 2); toast((A.pr ? 'Nieuw record! ' : 'Eerste tijd gezet: ') + A.s.name + ' in ' + tfmt(tt) + (A.pr ? ' (' + (tt - A.pr).toFixed(1).replace('.', ',') + ' s)' : ''), 5000); }
   else toast(A.s.name + ': ' + tfmt(tt) + ' (+' + (tt - A.pr).toFixed(1).replace('.', ',') + ' s op je record)', 4000);
 }
 function finishLap(r, t) {

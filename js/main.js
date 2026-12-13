@@ -4,6 +4,7 @@ import { $, fmt, log, toast, setChip, store, live, cfg, estPower } from './state
 import { bt, connectBike, connectHR, sendGrade, demoTick, setDemoTarget } from './ble.js';
 import { ROUTES, procRoute, cityRoute, netRoute, at, gradeAt, idxAt } from './route.js';
 import { FreeRide } from './free.js';
+import { say, kmTxt } from './voice.js';
 import { amb, setAmbience, applyAmbience, rememberFog, updateAmbience } from './weather.js';
 import { wo, tickWorkout, updateWorkoutHUD, renderWorkouts, importZwo, startWorkout } from './workout.js';
 import { game, resetGame, tickGame, ghostLap, ghostGap } from './game.js';
@@ -263,8 +264,8 @@ function tickRace(dt, t) {
   if (!race.state) return;
   if (race.state === 'count') {
     const c = 3 - (elapsed - race.t0); const el = $('cd');
-    if (c > 0) { el.textContent = Math.ceil(c); el.classList.add('show'); }
-    else { race.state = 'go'; race.goT = elapsed; el.textContent = 'GO!'; setTimeout(() => el.classList.remove('show'), 900); }
+    if (c > 0) { if (el.textContent !== String(Math.ceil(c))) say(String(Math.ceil(c)), 2); el.textContent = Math.ceil(c); el.classList.add('show'); }
+    else { race.state = 'go'; race.goT = elapsed; el.textContent = 'GO!'; say('Go!', 2); setTimeout(() => el.classList.remove('show'), 900); }
     return;
   }
   const raceT = elapsed - race.goT;
@@ -280,6 +281,7 @@ function tickRace(dt, t) {
   if (race.myFin == null && dist >= race.start + race.len) {
     race.myFin = raceT; race.myPlace = race.done.length + 1; race.done.push('Jij');
     const pl = race.myPlace; if (pl === 1 && rec.cur) rec.cur.flags.raceWin = true;
+    say(pl === 1 ? 'Gewonnen! Proficiat!' : 'Aangekomen als ' + pl + 'de.', 2);
     toast(pl === 1 ? 'Gewonnen! Je wint de wedstrijd in ' + hmsS(raceT) + '.' : 'Aangekomen als ' + pl + 'e in ' + hmsS(raceT) + '.', 7000);
     const id = race.t0; setTimeout(() => { if (race.t0 === id) stopRace(); }, 15000);
   }
@@ -297,6 +299,19 @@ function raceHUD() {
   }).join('');
 }
 $('cRace').onclick = () => startRace(+$('iRaceKm').value, $('iRaceLvl').value);
+
+/* ---------- stemcoach ---------- */
+let vKm = 0, vRace = 9, vGoal = -99;
+function voiceTick(t) {
+  const km = Math.floor((dist - rideStart) / 1000);
+  if (km < vKm) vKm = km;
+  if (km > vKm) { vKm = km; if (!race.state) say('Kilometer ' + km + '. Gemiddeld ' + (elapsed > 1 ? Math.round(energy / elapsed) : 0) + ' watt.', 0); }
+  if (race.state === 'go' && race.myFin == null) {
+    const left = race.start + race.len - dist, mk = [1000, 500, 200].findIndex(m => left < m);
+    const lvl = mk < 0 ? 9 : mk; if (lvl !== vRace && mk >= 0) { vRace = lvl; const pos = $('raceTop').textContent.match(/(\d+)e$/); say('Nog ' + kmTxt([1000, 500, 200][mk]) + (pos ? '. Je rijdt ' + pos[1] + 'de.' : '.'), 1); }
+  } else vRace = 9;
+  if (hasStadium() && match.last === 'home' && match.goalAt !== vGoal && t - match.goalAt < 1.5 && stadiumDist(rider.position) < 800) { vGoal = match.goalAt; say('Goal voor STVV!', 2); }
+}
 
 /* ---------- camera ---------- */
 const CAMS = { achter: { n: 'Achter de renner', v: [5.2, 2.4, 14, 1.1] }, dicht: { n: 'Dichtbij', v: [3, 1.5, 10, 1.1] }, eerste: { n: 'Eerste persoon', v: [0, 0, 0, 0] }, drone: { n: 'Drone', v: [16, 11, 6, 0] }, tv: { n: 'Tv-beeld', v: [0, 0, 0, 0] } };
@@ -402,6 +417,7 @@ function frame(now) {
 
   if (now - uiT > 250) {
     tickGame(route, lapD, elapsed, riding); showGap(lapD);
+    if (riding) voiceTick(t);
     if (rec.cur && riding) {
       const F = rec.cur.flags; if (amb.now.t === 'nacht') F.night = true; if (amb.now.w === 'regen') F.rain = true;
       if (hasStadium()) { const sd = stadiumDist(rider.position); if (sd < 400 && match.min >= 1 && match.min <= 90) F.stayen = true; if (sd < 600 && match.last === 'home' && t - match.goalAt < 2) F.goal = true; }
@@ -466,6 +482,7 @@ $('iZwo').onchange = e => { importZwo([...e.target.files]); e.target.value = '';
 renderWorkouts();
 $('iTime').value = amb.time; $('iTime').onchange = e => setAmbience(e.target.value, null);
 $('iWx').value = amb.wx; $('iWx').onchange = e => setAmbience(null, e.target.value);
+$('iVoice').checked = store.get('voice', true); $('iVoice').onchange = e => store.set('voice', e.target.checked);
 $('iGhost').checked = store.get('ghostOn', true); $('iGhost').onchange = e => store.set('ghostOn', e.target.checked);
 $('iBots').checked = botsOn; $('iBots').onchange = e => { botsOn = e.target.checked; store.set('bots', botsOn); };
 $('iSim').checked = cfg.sim; $('iSim').onchange = e => { cfg.sim = e.target.checked; store.set('sim', cfg.sim); };
@@ -490,6 +507,7 @@ $('plClose').onclick = () => $('plDlg').close();
   await setWorld(cfg.route);
   if (qs.has('at')) dist = rideStart = (route.start || 0) + +qs.get('at');
   if (qs.has('demo')) $('cDemo').onclick();
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(e => log('Offline-modus niet actief: ' + e.message));
   if (qs.has('wo')) startWorkout(qs.get('wo'));
   if (qs.has('race')) startRace(+qs.get('race') || 5, 'gelijk');
   if (qs.has('tijd') || qs.has('weer')) setAmbience(qs.get('tijd'), qs.get('weer'));

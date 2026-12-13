@@ -2,6 +2,7 @@
 import { $, fmt, toast, store, cfg, live } from './state.js';
 import { sendPower, hasControl, setDemoAbs } from './ble.js';
 import { rec } from './rides.js';
+import { say, durTxt } from './voice.js';
 const flag = k => { if (rec.cur) rec.cur.flags[k] = true; };
 
 const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -51,7 +52,7 @@ const watt = (w, b, f) => b.free ? null : (w.abs ? 1 : cfg.ftp) * (b.p0 + (b.p1 
 export function startWorkout(id) {
   const w = allWorkouts().find(x => x.id === id); if (!w) return;
   Object.assign(wo, { cur: w, t: 0, bi: 0, inBlock: 0, best60: 0, win: [], lowFor: 0, lastBeep: -1 });
-  beep(0); toast('Training gestart: ' + w.name + '. De klok loopt als je fietst.', 4000);
+  beep(0); say(w.name + '. Eerste blok: ' + durTxt(w.blocks[0].d) + '.', 2); toast('Training gestart: ' + w.name + '. De klok loopt als je fietst.', 4000);
   document.body.classList.add('wo'); drawWoBase(); renderWorkouts();
 }
 export function stopWorkout(msg = true) {
@@ -79,8 +80,9 @@ export function tickWorkout(dt) {
   if (sec <= 3 && sec >= 1 && sec !== wo.lastBeep) { wo.lastBeep = sec; beep(1); }
   if (wo.inBlock >= b.d) {
     wo.inBlock -= b.d; wo.bi++; wo.lastBeep = -1;
-    if (wo.bi >= w.blocks.length) { toast('Training klaar! Goed gedaan.', 6000); beep(2); flag('wo'); return stopWorkout(false); }
+    if (wo.bi >= w.blocks.length) { toast('Training klaar! Goed gedaan.', 6000); say('Training klaar. Goed gedaan!', 2); beep(2); flag('wo'); return stopWorkout(false); }
     b = w.blocks[wo.bi]; beep(2);
+    say((b.n ? b.n.replace(/ (\d+)\/(\d+)$/, ', $1 van $2') + '. ' : '') + durTxt(b.d) + (b.free ? ' vrij rijden.' : ' op ' + Math.round(watt(w, b, 0)) + ' watt.'), 2);
   }
   const tgt = watt(w, b, wo.inBlock / b.d);
   // ramp-test: stoppen als je 15 s ver onder het doel zit
