@@ -190,3 +190,16 @@ label.btn{display:inline-flex;align-items:center;justify-content:center;cursor:p
 .ride [data-open]{cursor:pointer}
 @media (max-width:640px){.stats,.curve{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #sumDlg header .row{flex-wrap:nowrap;margin:0}#sumDlg header .row button{min-height:40px;padding:0 12px;white-space:nowrap}
+
+/* wedstrijd */
+#race{position:fixed;right:calc(12px + var(--sr));top:calc(340px + var(--st));width:210px;padding:10px 12px;display:none}
+#race.show{display:block}
+#raceTop{font:700 15px "Barlow Condensed",sans-serif;letter-spacing:.03em;text-transform:uppercase;color:var(--acc);margin-bottom:6px}
+#raceList{list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:13px}
+#raceList li{display:grid;grid-template-columns:18px 1fr auto;gap:6px;padding:2px 4px;border-radius:6px}
+#raceList li.me{background:rgba(255,106,19,.25);font-weight:700}
+#raceList em{font-style:normal;color:var(--dim)}
+#cd{position:fixed;left:50%;top:38%;transform:translate(-50%,-50%);font:800 140px "Barlow Condensed",sans-serif;color:#fff;text-shadow:0 6px 30px rgba(0,0,0,.6);display:none;pointer-events:none}
+#cd.show{display:block}
+body:has(#race.show) #gap{display:none}
+#tTrain h3{margin:14px 0 0;font:700 18px "Barlow Condensed",sans-serif;letter-spacing:.03em;text-transform:uppercase}

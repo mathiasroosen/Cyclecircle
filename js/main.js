@@ -58,6 +58,7 @@ const tick = () => new Promise(r => setTimeout(r, 30));
 
 async function setWorld(id) {
   if (rec.cur) await endRide(false);
+  stopRace();
   cfg.route = id; store.set('route', id); renderWorlds();
   if (googleMod) googleMod.stopGoogle(scene);
   sun.castShadow = renderer.shadowMap.enabled;
@@ -127,7 +128,9 @@ function step(P, sp, d, m, cda, dt) {
 let drafting = false;
 function physics(dt) {
   const P = live.power;
-  drafting = !free && botsOn && bots.some(b => { const gap = b.dist - dist; return gap > .8 && gap < 7; });
+  if (race.state === 'count') { speed = 0; return; }
+  const others = race.state ? race.bots : botsOn ? bots : [];
+  drafting = !free && others.some(b => { const gap = b.dist - dist; return gap > .8 && gap < 7; });
   speed = step(P, speed, dist, cfg.weight + cfg.bike, drafting ? .22 : .32, dt);
   dist += speed * dt; energy += P * dt;
   const y = at(route, dist).y; if (lastY != null && y > lastY) climb += y - lastY; lastY = y;
@@ -239,6 +242,62 @@ function showGap(lap) {
   el.textContent = 'Spook ' + (g < 0 ? '−' : '+') + fmt(Math.abs(g), 1) + ' s';
 }
 
+/* ---------- wedstrijd tegen de meerijders ---------- */
+const RACERS = [['Jef', 0xffd400, 0x0a3d91], ['Mieke', 0xd7263d, 0xffffff], ['Rik', 0x1d9e5a, 0xffffff], ['Lotte', 0x7b3fe4, 0xffd400], ['Wout', 0x111111, 0xff6a13], ['Stijn', 0x2a8bd8, 0x111111]];
+const race = { state: null, bots: [], len: 0, start: 0, t0: 0, done: [], myPlace: 0 };
+function raceBots() {
+  if (race.bots.length) return race.bots;
+  race.bots = RACERS.map(([n, c, c2]) => { const m = buildRider(c, c2); const tag = nameTag(n); tag.scale.set(1.6, .4, 1); m.add(tag); m.userData.tag = tag; m.visible = false; scene.add(m); return { name: n, mesh: m, dist: 0, speed: 0, ped: Math.random() * 6, ph: Math.random() * 100, k: 1 }; });
+  return race.bots;
+}
+function startRace(km, lvl) {
+  if (free) return toast('Een wedstrijd kan op de vaste parcours, niet bij vrij rijden.', 4000);
+  raceBots(); const base = cfg.ftp * ({ makkelijk: .78, gelijk: .92, zwaar: 1.05 }[lvl] || .92);
+  const ks = [.86, .93, .97, 1.0, 1.04, 1.1].sort(() => Math.random() - .5);
+  race.bots.forEach((b, i) => { b.k = ks[i]; b.P = base * b.k; b.dist = dist + 3.5 + Math.floor(i / 3) * 2.6; b.lane = (i % 3) - 1; b.speed = 0; b.fin = null; b.mesh.visible = true; });
+  Object.assign(race, { state: 'count', len: km * 1000, start: dist, t0: elapsed, done: [], myPlace: 0, myFin: null });
+  speed = 0; $('dlg').close(); $('race').classList.add('show'); if (!riding) setRiding(true);
+}
+function stopRace() { race.state = null; race.bots.forEach(b => b.mesh.visible = false); $('race').classList.remove('show'); $('cd').classList.remove('show'); }
+function tickRace(dt, t) {
+  if (!race.state) return;
+  if (race.state === 'count') {
+    const c = 3 - (elapsed - race.t0); const el = $('cd');
+    if (c > 0) { el.textContent = Math.ceil(c); el.classList.add('show'); }
+    else { race.state = 'go'; race.goT = elapsed; el.textContent = 'GO!'; setTimeout(() => el.classList.remove('show'), 900); }
+    return;
+  }
+  const raceT = elapsed - race.goT;
+  for (const b of race.bots) {
+    if (!riding) break;
+    const left = race.start + race.len - b.dist, g = gradeAt(route, b.dist);
+    let P = b.P * (1 + Math.sin((t + b.ph) * .15) * .07) * (g > .02 ? 1.12 : g < -.02 ? .8 : 1);
+    if (left < 600 && left > 0) P *= 1.25 + b.k * .1; if (b.fin != null) P *= .55;
+    const ahead = [...race.bots, { dist }].some(o => o !== b && o.dist - b.dist > .8 && o.dist - b.dist < 7);
+    b.speed = step(P, b.speed, b.dist, 78, ahead ? .23 : .32, dt); b.dist += b.speed * dt;
+    if (b.fin == null && b.dist >= race.start + race.len) { b.fin = raceT; race.done.push(b.name); }
+  }
+  if (race.myFin == null && dist >= race.start + race.len) {
+    race.myFin = raceT; race.myPlace = race.done.length + 1; race.done.push('Jij');
+    const pl = race.myPlace; if (pl === 1 && rec.cur) rec.cur.flags.raceWin = true;
+    toast(pl === 1 ? 'Gewonnen! Je wint de wedstrijd in ' + hmsS(raceT) + '.' : 'Aangekomen als ' + pl + 'e in ' + hmsS(raceT) + '.', 7000);
+    const id = race.t0; setTimeout(() => { if (race.t0 === id) stopRace(); }, 15000);
+  }
+}
+const hmsS = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+function raceHUD() {
+  if (!race.state || race.state === 'count') return;
+  const all = [{ name: 'Jij', dist: Math.min(dist, race.start + race.len + 50), me: true, fin: race.myFin }, ...race.bots.map(b => ({ name: b.name, dist: b.dist, fin: b.fin }))];
+  all.sort((a, b) => (a.fin != null || b.fin != null) ? ((a.fin ?? 1e9) - (b.fin ?? 1e9)) : b.dist - a.dist);
+  const me = all.findIndex(x => x.me), v = Math.max(speed, 4), left = race.start + race.len - dist;
+  $('raceTop').textContent = race.myFin != null ? 'Aangekomen · ' + (me + 1) + 'e van ' + all.length : 'Wedstrijd · nog ' + (left < 1000 ? Math.max(0, Math.round(left)) + ' m' : fmt(left / 1000, 1) + ' km') + ' · ' + (me + 1) + 'e';
+  $('raceList').innerHTML = all.map((x, i) => {
+    const gap = x.fin != null ? hmsS(x.fin) : x.me ? '' : ((x.dist - dist) / v > 0 ? '+' : '−') + Math.abs((x.dist - dist) / v).toFixed(1).replace('.', ',') + ' s';
+    return `<li class="${x.me ? 'me' : ''}"><b>${i + 1}</b><span>${x.name}</span><em>${gap}</em></li>`;
+  }).join('');
+}
+$('cRace').onclick = () => startRace(+$('iRaceKm').value, $('iRaceLvl').value);
+
 /* ---------- hoofdlus ---------- */
 function resize() { renderer.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); drawProfileBase(); drawMiniBase(); }
 addEventListener('resize', resize);
@@ -260,8 +319,16 @@ function frame(now) {
   }
   if (free) { const sh = free.update(dist); if (sh || free.route !== route) { dist -= sh; rideStart -= sh; const g = route.google, n = route.net; route = free.route; route.google = g; route.net = n; drawProfileBase(); } }
   // meerijders
+  if (riding) tickRace(dt, t);
+  for (const b of race.state ? race.bots : []) {
+    const ba = at(route, b.dist), bb = at(route, b.dist + 4), byaw = Math.atan2(bb.x - ba.x, bb.z - ba.z), off = b.lane * 1.1;
+    b.mesh.position.set(ba.x + Math.cos(byaw) * off, ba.y + (route.google ? (gOff ?? 0) : 0) + .18, ba.z - Math.sin(byaw) * off);
+    E.set(-Math.atan(gradeAt(route, b.dist)), byaw, 0, 'YXZ'); b.mesh.quaternion.setFromEuler(E);
+    b.mesh.userData.tag.visible = b.mesh.position.distanceTo(cam.position) > 9;
+    b.ped += (riding && race.state === 'go' ? 1.5 : 0) * 6.283 * dt; animRider(b.mesh, b.ped, b.speed / .35 * dt);
+  }
   for (const b of bots) {
-    b.mesh.visible = botsOn && !free;
+    b.mesh.visible = botsOn && !free && !race.state;
     if (!b.mesh.visible) continue;
     if (riding) { const P = b.wkg * 72 * (1 + Math.sin((t + b.ph) * .2) * .06); b.speed = step(P, b.speed, b.dist, 82, .32, dt); b.dist += b.speed * dt; }
     if (b.dist - dist > route.len / 2) b.dist -= route.len; if (dist - b.dist > route.len / 2) b.dist += route.len;
@@ -322,7 +389,7 @@ function frame(now) {
       if (hasStadium()) { const sd = stadiumDist(rider.position); if (sd < 400 && match.min >= 1 && match.min <= 90) F.stayen = true; if (sd < 600 && match.last === 'home' && t - match.goalAt < 2) F.goal = true; }
     }
   }
-  if (now - uiT > 250) { uiT = now; updateHUD(); drawProfile(); drawMini(); sendGrade(g * 100); if (route.google) $('credit').textContent = googleMod.googleCredits(); }
+  if (now - uiT > 250) { uiT = now; updateHUD(); raceHUD(); drawProfile(); drawMini(); sendGrade(g * 100); if (route.google) $('credit').textContent = googleMod.googleCredits(); }
   if (spConnected() && now - spT > 5000) { spT = now; spPoll(); }
 }
 
@@ -406,6 +473,7 @@ $('plClose').onclick = () => $('plDlg').close();
   if (qs.has('at')) dist = rideStart = (route.start || 0) + +qs.get('at');
   if (qs.has('demo')) $('cDemo').onclick();
   if (qs.has('wo')) startWorkout(qs.get('wo'));
+  if (qs.has('race')) startRace(+qs.get('race') || 5, 'gelijk');
   if (qs.has('tijd') || qs.has('weer')) setAmbience(qs.get('tijd'), qs.get('weer'));
   requestAnimationFrame(frame);
   if (spConnected()) spPoll();

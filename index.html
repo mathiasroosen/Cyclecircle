@@ -51,6 +51,8 @@
   <div class="woNext" id="woNext"></div>
 </section>
 <div id="seg" class="glass"></div>
+<section id="race" class="glass"><div id="raceTop"></div><ol id="raceList"></ol></section>
+<div id="cd"></div>
 <div id="gap" class="glass"></div>
 <div id="draft" class="glass">In de wind van je voorganger · 30% minder luchtweerstand</div>
 
@@ -133,6 +135,13 @@
       <div id="woList"></div>
       <div class="row"><label class="btn" for="iZwo">Training importeren (.zwo)</label><input id="iZwo" type="file" accept=".zwo,application/xml,text/xml" multiple hidden></div>
       <p class="small">Trainingen in het .zwo-formaat vind je gratis op whatsonzwift.com en zwiftworkouts.com.</p>
+      <h3>Wedstrijd</h3>
+      <p class="small">Zes renners starten samen met jou. Hun tempo hangt af van je FTP. Ze rijden in elkaars wiel en gaan in de laatste 600 meter sprinten.</p>
+      <div class="grid2">
+        <label>Afstand<select id="iRaceKm"><option value="3">3 km</option><option value="5" selected>5 km</option><option value="10">10 km</option><option value="20">20 km</option></select></label>
+        <label>Tegenstand<select id="iRaceLvl"><option value="makkelijk">Makkelijk</option><option value="gelijk" selected>Aan mijn niveau</option><option value="zwaar">Zwaar</option></select></label>
+      </div>
+      <div class="row"><button class="pri" id="cRace">Wedstrijd starten</button></div>
     </div>
 
     <div class="pane" id="tRit">
