@@ -1,6 +1,8 @@
 // Trainingen met blokken en doelvermogen (ingebouwd of .zwo uit Zwift/TrainerRoad-sites)
 import { $, fmt, toast, store, cfg, live } from './state.js';
 import { sendPower, hasControl, setDemoAbs } from './ble.js';
+import { rec } from './rides.js';
+const flag = k => { if (rec.cur) rec.cur.flags[k] = true; };
 
 const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const mmss = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
@@ -62,7 +64,7 @@ function testResult() {
   if (wo.best60 < 80) return toast('FTP-test gestopt voor er genoeg gegevens waren.', 4000);
   const ftp = Math.round(wo.best60 * .75);
   toast('FTP-test klaar: beste minuut ' + Math.round(wo.best60) + ' W, je FTP is ongeveer ' + ftp + ' W. Opgeslagen.', 9000);
-  cfg.ftp = ftp; store.set('ftp', ftp); if ($('iFtp')) $('iFtp').value = ftp;
+  flag('ftp'); cfg.ftp = ftp; store.set('ftp', ftp); if ($('iFtp')) $('iFtp').value = ftp;
 }
 // elke frame tijdens het fietsen
 export function tickWorkout(dt) {
@@ -77,7 +79,7 @@ export function tickWorkout(dt) {
   if (sec <= 3 && sec >= 1 && sec !== wo.lastBeep) { wo.lastBeep = sec; beep(1); }
   if (wo.inBlock >= b.d) {
     wo.inBlock -= b.d; wo.bi++; wo.lastBeep = -1;
-    if (wo.bi >= w.blocks.length) { toast('Training klaar! Goed gedaan.', 6000); beep(2); return stopWorkout(false); }
+    if (wo.bi >= w.blocks.length) { toast('Training klaar! Goed gedaan.', 6000); beep(2); flag('wo'); return stopWorkout(false); }
     b = w.blocks[wo.bi]; beep(2);
   }
   const tgt = watt(w, b, wo.inBlock / b.d);

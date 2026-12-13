@@ -18,7 +18,7 @@ export const allRides = () => tx('readonly', s => s.getAll());
 
 /* ---------- huidige rit ---------- */
 export const rec = { cur: null, lastT: 0, saveT: 0 };
-export function startRide(world, geo) { rec.cur = { id: Date.now(), start: Date.now(), world, geo, s: [], up: 0 }; rec.lastT = 0; }
+export function startRide(world, geo) { rec.cur = { id: Date.now(), start: Date.now(), world, geo, s: [], up: 0, flags: {} }; rec.lastT = 0; }
 // één sample per seconde
 export function sample(now, d) {
   if (!rec.cur || now - rec.lastT < 1000) return;
@@ -31,7 +31,13 @@ export async function saveCur() {
   const r = rec.cur; if (!r || r.s.length < 30) return false;
   try { await putRide(summarize(r)); return true; } catch (e) { log('Rit opslaan mislukt: ' + e.message); return false; }
 }
-export async function finishRide() { const ok = await saveCur(); rec.cur = null; return ok; }
+export async function finishRide() { const r = rec.cur, ok = await saveCur(); rec.cur = null; return ok ? summarize(r) : false; }
+export const ridesUI = { open: null };
+export function downloadFit(r) {
+  const d = new Date(r.start);
+  download(toFIT(r), `cyclecircle-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.fit`);
+  toast('FIT-bestand gedownload. Upload het op strava.com/upload/select of in Garmin Connect.', 6000);
+}
 
 function summarize(r) {
   const s = r.s, n = s.length; let pw = 0, hr = 0, hn = 0, cd = 0, cn = 0, mp = 0, mh = 0;
@@ -111,13 +117,12 @@ export async function renderRides() {
   if (!list.length) { box.innerHTML = '<p>Nog geen ritten. Een rit wordt bewaard vanaf 30 seconden fietsen.</p>'; return; }
   const tot = list.reduce((a, r) => (a.km += r.dist / 1000, a.t += r.dur, a.hm += r.up || 0, a), { km: 0, t: 0, hm: 0 });
   box.innerHTML = `<div class="tot"><div><b class="num">${fmt(tot.km, 0)}</b><small>km totaal</small></div><div><b class="num">${dur(tot.t)}</b><small>gefietst</small></div><div><b class="num">${fmt(tot.hm, 0)}</b><small>hoogtemeters</small></div><div><b class="num">${list.length}</b><small>ritten</small></div></div>` +
-    list.map(r => `<div class="ride"><div><b>${esc(new Date(r.start).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short' }))} · ${esc(r.world)}</b>
+    list.map(r => `<div class="ride"><div data-open="${r.id}" role="button" tabindex="0"><b>${esc(new Date(r.start).toLocaleDateString('nl-BE', { weekday: 'short', day: 'numeric', month: 'short' }))} · ${esc(r.world)}</b>
       <span>${fmt(r.dist / 1000, 1)} km · ${dur(r.dur)} · ${r.avgP} W gem.${r.avgHr ? ' · ' + r.avgHr + ' bpm' : ''} · ${Math.round(r.up || 0)} hm</span></div>
       <button data-fit="${r.id}">FIT</button><button data-del="${r.id}" aria-label="Rit verwijderen">✕</button></div>`).join('');
   box.querySelectorAll('[data-fit]').forEach(b => b.onclick = async () => {
-    const r = await getRide(+b.dataset.fit); const d = new Date(r.start);
-    download(toFIT(r), `cyclecircle-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.fit`);
-    toast('FIT-bestand gedownload. Upload het op strava.com/upload/select of in Garmin Connect.', 6000);
+    downloadFit(await getRide(+b.dataset.fit));
   });
+  box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => ridesUI.open && ridesUI.open(+b.dataset.open));
   box.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { if (b.dataset.sure) { await delRide(+b.dataset.del); renderRides(); } else { b.dataset.sure = 1; b.textContent = 'Zeker?'; } });
 }

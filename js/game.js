@@ -1,5 +1,7 @@
 // Segmenten met persoonlijke records en een spookrenner van je beste ronde
 import { $, fmt, toast, store } from './state.js';
+import { rec } from './rides.js';
+const flag = k => { if (rec.cur) rec.cur.flags[k] = true; };
 
 const tfmt = s => { s = Math.max(0, s); const m = Math.floor(s / 60), r = s - m * 60; return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1); };
 const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -72,14 +74,14 @@ export function tickGame(r, lap, t, riding) {
 }
 function segDone(A, t) {
   const tt = t - A.t0, key = 'pr:' + game.key + ':' + A.s.name;
-  if (!A.pr || tt < A.pr) { store.set(key, tt); toast((A.pr ? 'Nieuw record! ' : 'Eerste tijd gezet: ') + A.s.name + ' in ' + tfmt(tt) + (A.pr ? ' (' + (tt - A.pr).toFixed(1).replace('.', ',') + ' s)' : ''), 5000); }
+  if (!A.pr || tt < A.pr) { store.set(key, tt); if (A.pr) flag('pr'); toast((A.pr ? 'Nieuw record! ' : 'Eerste tijd gezet: ') + A.s.name + ' in ' + tfmt(tt) + (A.pr ? ' (' + (tt - A.pr).toFixed(1).replace('.', ',') + ' s)' : ''), 5000); }
   else toast(A.s.name + ': ' + tfmt(tt) + ' (+' + (tt - A.pr).toFixed(1).replace('.', ',') + ' s op je record)', 4000);
 }
 function finishLap(r, t) {
   const lt = t - game.lapStartT; game.laps++;
   if (game.lapTrace.length > r.len / 25 * .9) {
     const best = game.ghost;
-    if (!best || lt < best.total) { store.set(game.ghostKey, { total: lt, tr: game.lapTrace.map(v => Math.round(v * 10) / 10) }); game.ghost = store.get(game.ghostKey, null); toast('Snelste ronde ooit: ' + tfmt(lt) + '. Je spookrenner rijdt voortaan dit tempo.', 5000); }
+    if (!best || lt < best.total) { if (best) flag('ghost'); store.set(game.ghostKey, { total: lt, tr: game.lapTrace.map(v => Math.round(v * 10) / 10) }); game.ghost = store.get(game.ghostKey, null); toast('Snelste ronde ooit: ' + tfmt(lt) + '. Je spookrenner rijdt voortaan dit tempo.', 5000); }
     else toast('Ronde ' + game.laps + ': ' + tfmt(lt) + ' (+' + Math.round(lt - best.total) + ' s op je beste)', 4000);
   }
   game.lapStartT = t; game.lapTrace = []; game.partial = false;

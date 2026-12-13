@@ -7,7 +7,8 @@ import { FreeRide } from './free.js';
 import { amb, setAmbience, applyAmbience, rememberFog, updateAmbience } from './weather.js';
 import { wo, tickWorkout, updateWorkoutHUD, renderWorkouts, importZwo, startWorkout } from './workout.js';
 import { game, resetGame, tickGame, ghostLap, ghostGap } from './game.js';
-import { rec, startRide, sample, saveCur, finishRide, renderRides, toLatLon } from './rides.js';
+import { rec, startRide, sample, saveCur, finishRide, renderRides, toLatLon, ridesUI } from './rides.js';
+import { afterRide, showSummary, showLevel, renderBadges } from './summary.js';
 import { renderer, scene, cam, sun, followSun, clearWorld, buildProcWorld, buildCity, buildRider, animRider } from './world.js';
 import * as W from './world.js';
 import { buildStadium, updateStadium, stadiumDist, hasStadium, tickMatch, scoreText, match, audio } from './stayen.js';
@@ -56,7 +57,7 @@ function showLoad(t) { const el = $('load'); if (t) { el.textContent = t; el.cla
 const tick = () => new Promise(r => setTimeout(r, 30));
 
 async function setWorld(id) {
-  if (rec.cur) { await finishRide(); }
+  if (rec.cur) await endRide(false);
   cfg.route = id; store.set('route', id); renderWorlds();
   if (googleMod) googleMod.stopGoogle(scene);
   sun.castShadow = renderer.shadowMap.enabled;
@@ -314,10 +315,28 @@ function frame(now) {
   if (route.google) googleMod.updateGoogle(cam, renderer);
   renderer.render(scene, cam);
 
-  if (now - uiT > 250) { tickGame(route, lapD, elapsed, riding); showGap(lapD); }
+  if (now - uiT > 250) {
+    tickGame(route, lapD, elapsed, riding); showGap(lapD);
+    if (rec.cur && riding) {
+      const F = rec.cur.flags; if (amb.now.t === 'nacht') F.night = true; if (amb.now.w === 'regen') F.rain = true;
+      if (hasStadium()) { const sd = stadiumDist(rider.position); if (sd < 400 && match.min >= 1 && match.min <= 90) F.stayen = true; if (sd < 600 && match.last === 'home' && t - match.goalAt < 2) F.goal = true; }
+    }
+  }
   if (now - uiT > 250) { uiT = now; updateHUD(); drawProfile(); drawMini(); sendGrade(g * 100); if (route.google) $('credit').textContent = googleMod.googleCredits(); }
   if (spConnected() && now - spT > 5000) { spT = now; spPoll(); }
 }
+
+/* ---------- rit afsluiten ---------- */
+async function endRide(show) {
+  const flags = rec.cur ? rec.cur.flags : {}; const r = await finishRide(); if (!r) return false;
+  const res = await afterRide(r, flags);
+  if (show) { $('dlg').close(); showSummary(r); }
+  else toast('Vorige rit bewaard: +' + res.gain + ' XP' + (res.fresh.length ? ' en ' + res.fresh.length + ' nieuwe badge' + (res.fresh.length > 1 ? 's' : '') : '') + '.', 5000);
+  return true;
+}
+ridesUI.open = id => { $('dlg').close(); showSummary(id); };
+$('sumClose').onclick = () => $('sumDlg').close();
+showLevel();
 
 /* ---------- bediening ---------- */
 function setRiding(on) { riding = on; const b = $('bPause'); b.textContent = on ? 'Pauze' : (elapsed > 0 ? 'Verder' : 'Start'); b.classList.toggle('paused', !on); if (on) wake(); }
@@ -330,12 +349,12 @@ document.addEventListener('pointerdown', () => audio.unlock(), { once: false, pa
 $('bMenu').onclick = () => $('dlg').showModal();
 $('cClose').onclick = () => $('dlg').close();
 $('cEnd').onclick = async () => {
-  setRiding(false); const ok = await finishRide();
-  toast(ok ? 'Rit bewaard. Je vindt hem bij Ritten.' : 'Rit was te kort om te bewaren (minder dan 30 seconden).', 4000);
+  setRiding(false); const ok = await endRide(true);
+  if (!ok) toast('Rit was te kort om te bewaren (minder dan 30 seconden).', 4000);
   dist = rideStart = free ? dist : (route.start || 0); elapsed = 0; energy = 0; climb = 0; renderRides(); setRiding(false);
 };
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
-  if (t.dataset.t === 'tRit') renderRides();
+  if (t.dataset.t === 'tRit') { renderRides(); renderBadges(); }
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
   document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === t.dataset.t));
 });

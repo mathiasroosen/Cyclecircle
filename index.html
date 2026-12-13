@@ -65,6 +65,7 @@
 
 <!-- Onder: status, muziek, profiel, start -->
 <section id="chips">
+  <div class="chip lvl" id="sLvl"></div>
   <div class="chip" id="sBike"><i></i><span>Fiets niet verbonden</span></div>
   <div class="chip" id="sHr"><i></i><span>Geen hartslag</span></div>
 </section>
@@ -138,6 +139,8 @@
       <div class="row"><button class="pri" id="cEnd">Rit afsluiten en bewaren</button></div>
       <p class="small">Ritten worden ook elke 30 seconden tussentijds bewaard. Met FIT download je een rit voor Strava of Garmin Connect. Op Strava verschijnt hij als virtuele rit.</p>
       <div id="rideList"></div>
+      <h3>Niveau en badges</h3>
+      <div id="badgeList"></div>
     </div>
 
     <div class="pane" id="tMuziek">
@@ -163,6 +166,7 @@
   </div>
 </dialog>
 
+<dialog id="sumDlg"><div class="dlg"><header><h2>Je rit</h2><div class="row"><button id="sumFit">FIT voor Strava</button><button class="pri" id="sumClose">Sluiten</button></div></header><div id="sumBody" class="sum"></div></div></dialog>
 <dialog id="plDlg"><div class="dlg"><header><h2>Playlists</h2><button id="plClose">Sluiten</button></header><div id="plList" class="pls"></div></div></dialog>
 
 <script type="module" src="js/main.js"></script>
