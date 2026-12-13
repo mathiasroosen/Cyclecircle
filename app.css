@@ -391,3 +391,20 @@ input[type=checkbox]{accent-color:var(--acc)}
 #pauseMenu .ghost{background:transparent;color:var(--dim)}
 #pauseMenu .ghost.sure{border-color:#ff4d5a;color:#ff8a8a}
 body.home #pauseMenu{display:none}
+
+/* ===== Midden van het beeld vrijhouden: sprint/klim rechts, demo links, kleine pillen bovenaan ===== */
+#seg{left:auto;right:calc(12px + var(--sr,0px));transform:none;top:calc(270px + var(--st));min-width:0;width:210px;text-align:left;padding:7px 12px 10px;border-radius:14px;background:var(--blk)}
+body:has(#score.show) #seg{top:calc(270px + var(--st))}
+#seg b{font-size:16px}#seg span{font-size:12px}
+#seg.show{animation:rise .35s cubic-bezier(.2,.8,.2,1)}
+#score{font-size:15px;padding:4px 12px;top:calc(80px + var(--st))}
+#street{font-size:13px;padding:4px 12px}
+#demo{left:calc(12px + var(--sl,0px));transform:none;bottom:calc(122px + var(--sb));padding:4px 6px;gap:4px}
+#demo b{font-size:20px;width:48px}#demo button{width:38px;min-height:38px;font-size:18px}#demo span{font-size:12px}
+body.ready #demo{animation:none}
+@media(max-height:620px){
+  #mini{display:none}
+  #seg{top:calc(66px + var(--st))}
+  body:has(#score.show) #seg{top:calc(66px + var(--st))}
+  #demo{bottom:calc(92px + var(--sb))}
+}

@@ -17,6 +17,7 @@ import * as W from './world.js';
 import { buildStadium, updateStadium, stadiumDist, hasStadium, tickMatch, scoreText, match, audio, setMatchMinute } from './stayen.js';
 import { fixtures, liveMatch, fixtureText } from './matchday.js';
 import { spLogin, spLogout, spHandleRedirect, spPoll, spToggle, spNext, spPrev, spPlaylists, spConnected } from './spotify.js';
+const aMin = a => { let m = Infinity; for (const v of a) if (v < m) m = v; return m; }, aMax = a => { let m = -Infinity; for (const v of a) if (v > m) m = v; return m; }; // geen spread: lange lijsten laten de stack overlopen
 
 let googleMod = null; // wordt pas geladen als je Google 3D kiest
 const OWN = { 4: 3, 6: 5, 8: 7, 10: 9, 12: 11, 14: 13 };
@@ -234,7 +235,7 @@ function prepCanvas(c) { const w = c.clientWidth, h = c.clientHeight, dpr = Math
 function drawProfileBase() {
   if (!route || !prof.clientWidth) return;
   const { w, h, dpr } = prepCanvas(prof);
-  const lo = Math.min(...route.h), hi = Math.max(...route.h) + .001, top = 30, bot = h - 10;
+  const lo = aMin(route.h), hi = aMax(route.h) + .001, top = 30, bot = h - 10;
   const Y = y => bot - (y - lo) / (hi - lo) * (bot - top) * (hi - lo < 25 ? (hi - lo) / 25 : 1);
   const N = 500, pts = []; for (let i = 0; i <= N; i++) { const d = i / N * route.len; pts.push([i / N * w, Y(at(route, d).y), gradeAt(route, d) * 100]); }
   profB = { w, h, dpr, Y, pts, lo, hi };
@@ -280,7 +281,7 @@ function drawAhead() {
   if (c.width !== W * dpr) { c.width = W * dpr; c.height = H * dpr; }
   const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H);
   const n = 26, span = 520, hs = []; for (let i = 0; i <= n; i++) hs.push(at(route, dist + i / n * span).y);
-  const lo = Math.min(...hs), rng = Math.max(6, Math.max(...hs) - lo), bw = W / n;
+  const lo = aMin(hs), rng = Math.max(6, aMax(hs) - lo), bw = W / n;
   for (let i = 0; i < n; i++) {
     const g = (hs[i + 1] - hs[i]) / (span / n) * 100, hh = 6 + (hs[i + 1] - lo) / rng * (H - 8);
     x.fillStyle = pColor(g); x.fillRect(i * bw + .5, H - hh, bw - 1.5, hh);
@@ -549,7 +550,8 @@ function frame(now) {
     const ang = camYaw + Math.PI / 2 + Math.sin(t * .05) * .9, R = 7.5;
     cam.position.set(a.x + Math.sin(ang) * R, y + 1.8, a.z + Math.cos(ang) * R); cam.lookAt(a.x, y + 1, a.z);
   } else {
-    const cd = V[0] * (route.city || camMode !== 'achter' ? 1 : 1.25), ch = V[1];
+    // Google 3D: wat hoger en verder achter de renner; fotogrammetrie oogt van iets hoger veel minder gesmolten
+    const gcam = route.google && camMode === 'achter', cd = gcam ? 10 : V[0] * (route.city || camMode !== 'achter' ? 1 : 1.25), ch = gcam ? 5 : V[1];
     const back = at(route, dist - cd);
     cam.position.set(a.x - Math.sin(camYaw) * cd, Math.max(back.y, a.y) + gy + ch, a.z - Math.cos(camYaw) * cd);
     if (route.cob && route.cob[idxAt(route, dist)] && speed > .5) { const k = Math.min(1, speed / 9) * .045; cam.position.x += (Math.random() - .5) * k; cam.position.y += (Math.random() - .5) * k * 1.6; } // kasseien trillen

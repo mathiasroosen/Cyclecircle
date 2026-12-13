@@ -1,4 +1,5 @@
 // Parcours: verzonnen lussen en echte stad
+const aMin = a => { let m = Infinity; for (const v of a) if (v < m) m = v; return m; }, aMax = a => { let m = -Infinity; for (const v of a) if (v > m) m = v; return m; }; // geen spread: lange lijsten laten de stack overlopen
 export const ROUTES = [
   { name: 'Heuvelland', R: 1150, amp: [[22, 2300], [7, 700], [2.5, 260]], maxG: .075, lobes: [.22, 3, .09, 5] },
   { name: 'Polderlus', R: 900, amp: [[1.5, 900], [.6, 300]], maxG: .012, lobes: [.12, 2, .06, 4] },
@@ -15,7 +16,7 @@ function finish(r) {
   const N = r.pts.length; r.N = N;
   r.s = [0];
   for (let i = 1; i <= N; i++) { const a = r.pts[i - 1], b = r.pts[i % N]; r.s.push(r.s[i - 1] + Math.max(.01, Math.hypot(b[0] - a[0], b[1] - a[1]))); }
-  r.len = r.s[N]; r.base = Math.min(...r.h);
+  r.len = r.s[N]; r.base = aMin(r.h);
   // totale klim
   let up = 0; for (let i = 0; i < N; i++) { const d = r.h[(i + 1) % N] - r.h[i]; if (d > 0) up += d; } r.climb = up;
   // grid voor dichtstbijzijnde punt
@@ -77,7 +78,7 @@ export function makePath(pts, h, names, city) {
   const N = pts.length, s = [0];
   for (let i = 1; i < N; i++) s.push(s[i - 1] + Math.max(.01, Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])));
   s.push(s[N - 1] + .01);
-  return { kind: 'free', free: true, name: city.name, pts, h, names, city, N, s, len: s[N - 1] + .01, base: Math.min(...h), climb: 0, start: 0 };
+  return { kind: 'free', free: true, name: city.name, pts, h, names, city, N, s, len: s[N - 1] + .01, base: aMin(h), climb: 0, start: 0 };
 }
 
 // Net van alle wegpunten (voor wereldopbouw en stadion)

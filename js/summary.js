@@ -2,6 +2,7 @@
 import { $, fmt, toast, store, cfg } from './state.js';
 import { allRides, getRide, toFIT, downloadFit } from './rides.js';
 import { zoneColor } from './workout.js';
+const aMin = a => { let m = Infinity; for (const v of a) if (v < m) m = v; return m; }, aMax = a => { let m = -Infinity; for (const v of a) if (v > m) m = v; return m; }; // geen spread: lange lijsten laten de stack overlopen
 
 const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const hms = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
@@ -101,7 +102,7 @@ function drawChart(r) {
   const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0);
   const s = r.s, n = s.length, X = i => i / (n - 1) * w;
   const sm = (k, win) => { const o = []; let a = 0; const q = []; for (let i = 0; i < n; i++) { q.push(s[i][k]); a += s[i][k]; if (q.length > win) a -= q.shift(); o.push(a / q.length); } return o; };
-  const alt = s.map(v => v[6]), lo = Math.min(...alt), hi = Math.max(...alt) + 1;
+  const alt = s.map(v => v[6]), lo = aMin(alt), hi = aMax(alt) + 1;
   x.fillStyle = 'rgba(255,255,255,.12)'; x.beginPath(); x.moveTo(0, h); alt.forEach((a, i) => x.lineTo(X(i), h - (a - lo) / (hi - lo) * h * .45)); x.lineTo(w, h); x.fill();
   const p = sm(1, 10), pm = Math.max(cfg.ftp * 1.4, ...p) * 1.05;
   // FTP-lijn

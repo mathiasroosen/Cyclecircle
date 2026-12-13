@@ -4,6 +4,7 @@ import { noise2 } from './route.js';
 import { cfg } from './state.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+const aMin = a => { let m = Infinity; for (const v of a) if (v < m) m = v; return m; }, aMax = a => { let m = -Infinity; for (const v of a) if (v > m) m = v; return m; }; // geen spread: lange lijsten laten de stack overlopen
 
 export const canvas = document.getElementById('scene');
 export const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -268,7 +269,7 @@ function lamps(max) {
 /* ---------- verzonnen wereld ---------- */
 export function buildProcWorld(r) {
   const w = clearWorld(); seed = 12345;
-  const ext = Math.max(...r.pts.map(p => Math.max(Math.abs(p[0]), Math.abs(p[1])))) * 2 + 1800, seg = 200;
+  const ext = aMax(r.pts.map(p => Math.max(Math.abs(p[0]), Math.abs(p[1])))) * 2 + 1800, seg = 200;
   const tg = new THREE.PlaneGeometry(ext, ext, seg, seg); tg.rotateX(-Math.PI / 2);
   const pos = tg.attributes.position, col = [], uv = tg.attributes.uv;
   const cA = new THREE.Color(0x4f8a35), cB = new THREE.Color(0x86a952), cC = new THREE.Color(0x3a6e2e), tmp = new THREE.Color();
@@ -461,7 +462,7 @@ export function buildCity(r) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('rur', new THREE.Float32BufferAttribute(rur, 1)); g.setIndex(idx); g.computeVertexNormals();
     const m = new THREE.Mesh(g, fieldMat); m.receiveShadow = true; w.add(m);
     const far = new THREE.Mesh(new THREE.PlaneGeometry(30000, 30000).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x5f8c42 }));
-    far.position.y = Math.min(...G.h) - 4; w.add(far);
+    far.position.y = aMin(G.h) - 4; w.add(far);
   }
   // Zijstraten
   {
