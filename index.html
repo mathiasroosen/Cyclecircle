@@ -44,6 +44,8 @@
 <div id="street" class="glass"></div>
 <div id="score" class="glass"></div>
 <div id="turns"><div id="tDist" class="glass"></div><div id="tOpts"></div></div>
+<div id="seg" class="glass"></div>
+<div id="gap" class="glass"></div>
 <div id="draft" class="glass">In de wind van je voorganger · 30% minder luchtweerstand</div>
 
 <!-- Rechtsboven: helling + kaart + menu -->
@@ -90,6 +92,7 @@
     <div class="tabs" role="tablist">
       <button class="tab on" data-t="tVerb">Verbinden</button>
       <button class="tab" data-t="tWereld">Wereld</button>
+      <button class="tab" data-t="tRit">Ritten</button>
       <button class="tab" data-t="tMuziek">Muziek</button>
       <button class="tab" data-t="tInst">Instellingen</button>
     </div>
@@ -109,6 +112,12 @@
       <p class="small">De Google 3D-wereld toont Sint-Truiden zoals in Google Earth. Zonder sleutel kies je de eigen 3D-stad.</p>
     </div>
 
+    <div class="pane" id="tRit">
+      <div class="row"><button class="pri" id="cEnd">Rit afsluiten en bewaren</button></div>
+      <p class="small">Ritten worden ook elke 30 seconden tussentijds bewaard. Met FIT download je een rit voor Strava of Garmin Connect. Op Strava verschijnt hij als virtuele rit.</p>
+      <div id="rideList"></div>
+    </div>
+
     <div class="pane" id="tMuziek">
       <p>Spotify speelt op je tablet, Cyclecircle toont het nummer en bedient het. Spotify Premium is nodig.</p>
       <label>Spotify Client ID<input id="iSp" autocomplete="off" spellcheck="false" placeholder="32 tekens uit je Spotify developer-app"></label>
@@ -124,6 +133,7 @@
         <label class="chk"><input id="iSim" type="checkbox"> Weerstand volgt helling (alleen slimme trainers)</label>
         <label class="chk"><input id="iSnd" type="checkbox"> Stadiongeluid bij Stayen</label>
         <label class="chk"><input id="iBots" type="checkbox"> Meerijders tonen</label>
+        <label class="chk"><input id="iGhost" type="checkbox"> Spookrenner van je beste ronde</label>
       </div>
       <p class="small">Geeft de fiets alleen cadans door, dan schat de app je vermogen uit cadans en weerstandsniveau. Kwaliteit wijzigen herlaadt de app.</p>
       <div class="row"><button id="cFull">Volledig scherm</button></div>

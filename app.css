@@ -115,3 +115,25 @@ input,select{font:16px Inter,sans-serif;color:var(--ink);background:#08131c;bord
 .turn span{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:130px}
 .turn.on{background:var(--acc);border-color:var(--acc)}
 body.turning #demo,body.turning #draft{display:none!important}
+.tot{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:6px}
+.tot div{background:rgba(255,255,255,.05);border-radius:12px;padding:10px;display:grid;gap:2px}
+.tot b{font-size:28px}
+.ride{display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line)}
+.ride>div{flex:1;display:grid;gap:2px;min-width:0}
+.ride b{font-size:14px}.ride span{font-size:13px;color:var(--dim)}
+.ride button{min-height:40px;padding:0 12px}
+@media(max-width:600px){.tot{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* segmenten en spookrenner */
+#seg{position:fixed;left:50%;transform:translateX(-50%);top:calc(124px + var(--st));padding:8px 18px 11px;min-width:240px;text-align:center;display:none;overflow:hidden}
+#seg.show{display:block}
+#seg b{display:block;font:700 18px "Barlow Condensed",sans-serif;letter-spacing:.03em;text-transform:uppercase}
+#seg span{font-size:13px;opacity:.9}
+#seg i{position:absolute;left:0;bottom:0;height:4px;background:currentColor}
+#seg.sprint b,#seg.sprint i{color:#3cc85a}
+#seg.klim b,#seg.klim i{color:#ff4d5a}
+#seg.soon{opacity:.85}
+body:has(#score.show) #seg{top:calc(170px + var(--st))}
+#gap{position:fixed;right:calc(16px + var(--sr,0px));top:calc(50% + 40px);padding:6px 12px;font:700 16px "Barlow Condensed",sans-serif;display:none;color:#ff8a8a}
+#gap.show{display:block}
+#gap.ahead{color:#6fe08a}

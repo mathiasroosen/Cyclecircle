@@ -4,6 +4,8 @@ import { $, fmt, log, toast, setChip, store, live, cfg, estPower } from './state
 import { bt, connectBike, connectHR, sendGrade, demoTick, setDemoTarget } from './ble.js';
 import { ROUTES, procRoute, cityRoute, netRoute, at, gradeAt, idxAt } from './route.js';
 import { FreeRide } from './free.js';
+import { game, resetGame, tickGame, ghostLap, ghostGap } from './game.js';
+import { rec, startRide, sample, saveCur, finishRide, renderRides, toLatLon } from './rides.js';
 import { renderer, scene, cam, sun, followSun, clearWorld, buildProcWorld, buildCity, buildRider, animRider } from './world.js';
 import * as W from './world.js';
 import { buildStadium, updateStadium, stadiumDist, hasStadium, tickMatch, scoreText, match, audio } from './stayen.js';
@@ -33,6 +35,9 @@ function nameTag(text) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true })); s.scale.set(2.6, .65, 1); s.position.y = 2.2; s.renderOrder = 5; return s;
 }
 let botsOn = store.get('bots', true);
+// spookrenner van je beste ronde
+const ghost = buildRider(0xeaf6ff, 0x9fd8ff); ghost.traverse(o => { if (o.material) { o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = .38; o.material.depthWrite = false; o.castShadow = false; } });
+ghost.add(nameTag('Spook · je beste ronde')); ghost.visible = false; scene.add(ghost);
 const bots = BOTS.map(b => { const m = buildRider(b.c, b.c2); m.add(nameTag(b.name + ' · ' + String(b.wkg).replace('.', ',') + ' W/kg')); scene.add(m); return { ...b, mesh: m, dist: 25, speed: 0, ped: Math.random() * 6, ph: Math.random() * 100 }; });
 
 /* ---------- wereld laden ---------- */
@@ -49,6 +54,7 @@ function showLoad(t) { const el = $('load'); if (t) { el.textContent = t; el.cla
 const tick = () => new Promise(r => setTimeout(r, 30));
 
 async function setWorld(id) {
+  if (rec.cur) { await finishRide(); }
   cfg.route = id; store.set('route', id); renderWorlds();
   if (googleMod) googleMod.stopGoogle(scene);
   sun.castShadow = renderer.shadowMap.enabled;
@@ -104,6 +110,7 @@ async function setWorld(id) {
   dist = rideStart = free ? 8 : (route.start || 0); speed = 0; camYaw = null; lastY = null; climb = 0; elapsed = 0; energy = 0;
   bots.forEach((b, i) => { b.dist = dist + 25 + i * 30; b.speed = 0; });
   $('street').classList.toggle('show', !!route.names);
+  resetGame(route, 'w' + id + ':' + Math.round(route.len)); ghost.visible = false;
   drawProfileBase(); drawMiniBase();
 }
 
@@ -186,6 +193,11 @@ function drawProfile() {
   const path = () => { x.beginPath(); x.moveTo(0, h); pts.forEach(p => x.lineTo(p[0], p[1])); x.lineTo(w, h); x.closePath(); };
   path(); x.fillStyle = 'rgba(255,255,255,.14)'; x.fill();
   x.save(); x.beginPath(); x.rect(0, 0, px, h); x.clip(); path(); const gr = x.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(255,106,19,.9)'); gr.addColorStop(1, 'rgba(255,106,19,.25)'); x.fillStyle = gr; x.fill(); x.restore();
+  if (!free && game.segs.length) for (const s of game.segs) {
+    const a0 = (((route.start || 0) + s.a) % route.len) / route.len * w, a1 = a0 + (s.b - s.a) / route.len * w;
+    x.fillStyle = s.kind === 'klim' ? 'rgba(220,40,50,.85)' : 'rgba(60,200,90,.85)'; x.fillRect(a0, h - 5, Math.max(2, Math.min(a1, w) - a0), 5);
+    if (a1 > w) x.fillRect(0, h - 5, a1 - w, 5);
+  }
   const py = profB.Y(at(route, d).y);
   x.fillStyle = '#fff'; x.beginPath(); x.arc(px, py, 5, 0, 7); x.fill();
   x.fillStyle = 'rgba(255,255,255,.8)'; x.font = '600 12px Inter,sans-serif';
@@ -215,6 +227,13 @@ function drawMini() {
   const p = at(route, dist), [u, v] = M(p.x, p.z); x.fillStyle = '#fff'; x.strokeStyle = '#0b1620'; x.lineWidth = 3; x.beginPath(); x.arc(u, v, 6, 0, 7); x.fill(); x.stroke();
 }
 
+function showGap(lap) {
+  const el = $('gap'), g = !free && riding ? ghostGap(lap, elapsed) : null;
+  if (g == null || !ghost.visible) { el.classList.remove('show'); return; }
+  el.classList.add('show'); el.classList.toggle('ahead', g < 0);
+  el.textContent = 'Spook ' + (g < 0 ? '−' : '+') + fmt(Math.abs(g), 1) + ' s';
+}
+
 /* ---------- hoofdlus ---------- */
 function resize() { renderer.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); drawProfileBase(); drawMiniBase(); }
 addEventListener('resize', resize);
@@ -229,6 +248,11 @@ function frame(now) {
   if (!live.demo && now - live.cadAt > 4000) { live.cadence = 0; if (!live.hasPower) live.power = 0; }
   if (!live.demo && live.hasPower && now - live.powerAt > 4000) live.power = 0;
   if (riding) { physics(dt); elapsed += dt; }
+  if (riding) {
+    if (!rec.cur) startRide((WORLDS.find(w => w.id === cfg.route) || {}).name || route.name, !!route.city);
+    const a0 = at(route, dist), ll = route.city ? toLatLon(a0.x, a0.z) : [null, null];
+    sample(now, { p: live.power, c: live.cadence, hr: live.hr && now - live.hrAt < 6000 ? live.hr : 0, v: speed, dist: dist - rideStart, alt: a0.y, lat: ll[0], lon: ll[1], climb });
+  }
   if (free) { const sh = free.update(dist); if (sh || free.route !== route) { dist -= sh; rideStart -= sh; const g = route.google, n = route.net; route = free.route; route.google = g; route.net = n; drawProfileBase(); } }
   // meerijders
   for (const b of bots) {
@@ -242,6 +266,17 @@ function frame(now) {
     b.ped += (riding ? (82 + b.wkg * 3) / 60 : 0) * 6.283 * dt; animRider(b.mesh, b.ped, b.speed / .35 * dt);
   }
 
+  // spookrenner
+  const lapD = route.len ? (((dist - (route.start || 0)) % route.len) + route.len) % route.len : 0;
+  const gl = free ? null : ghostLap(elapsed);
+  ghost.visible = gl != null && store.get('ghostOn', true);
+  if (ghost.visible) {
+    let gd = (route.start || 0) + gl; while (gd - dist > route.len / 2) gd -= route.len; while (dist - gd > route.len / 2) gd += route.len;
+    const ga = at(route, gd), gb = at(route, gd + 4), gyaw = Math.atan2(gb.x - ga.x, gb.z - ga.z);
+    ghost.position.set(ga.x - Math.cos(gyaw) * .9, ga.y + (route.google ? (gOff ?? 0) : 0) + .18, ga.z + Math.sin(gyaw) * .9);
+    E.set(-Math.atan(gradeAt(route, gd)), gyaw, 0, 'YXZ'); ghost.quaternion.setFromEuler(E);
+    animRider(ghost, t * 9, riding ? .4 : 0);
+  }
   // renner
   const a = at(route, dist), b = at(route, dist + 4), yaw = Math.atan2(b.x - a.x, b.z - a.z), g = gradeAt(route, dist);
   let y = a.y;
@@ -274,6 +309,7 @@ function frame(now) {
   if (route.google) googleMod.updateGoogle(cam, renderer);
   renderer.render(scene, cam);
 
+  if (now - uiT > 250) { tickGame(route, lapD, elapsed, riding); showGap(lapD); }
   if (now - uiT > 250) { uiT = now; updateHUD(); drawProfile(); drawMini(); sendGrade(g * 100); if (route.google) $('credit').textContent = googleMod.googleCredits(); }
   if (spConnected() && now - spT > 5000) { spT = now; spPoll(); }
 }
@@ -281,13 +317,20 @@ function frame(now) {
 /* ---------- bediening ---------- */
 function setRiding(on) { riding = on; const b = $('bPause'); b.textContent = on ? 'Pauze' : (elapsed > 0 ? 'Verder' : 'Start'); b.classList.toggle('paused', !on); if (on) wake(); }
 let wl = null; async function wake() { try { if (!wl && navigator.wakeLock) { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => wl = null); } } catch (e) { } }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && riding) wake(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && riding) wake(); if (document.visibilityState === 'hidden') saveCur(); });
+addEventListener('pagehide', () => saveCur());
 
 $('bPause').onclick = () => setRiding(!riding);
 document.addEventListener('pointerdown', () => audio.unlock(), { once: false, passive: true });
 $('bMenu').onclick = () => $('dlg').showModal();
 $('cClose').onclick = () => $('dlg').close();
+$('cEnd').onclick = async () => {
+  setRiding(false); const ok = await finishRide();
+  toast(ok ? 'Rit bewaard. Je vindt hem bij Ritten.' : 'Rit was te kort om te bewaren (minder dan 30 seconden).', 4000);
+  dist = rideStart = free ? dist : (route.start || 0); elapsed = 0; energy = 0; climb = 0; renderRides(); setRiding(false);
+};
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  if (t.dataset.t === 'tRit') renderRides();
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
   document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === t.dataset.t));
 });
@@ -308,6 +351,7 @@ $('iKey').value = cfg.gkey; $('iKey').onchange = e => { cfg.gkey = e.target.valu
 $('iW').value = cfg.weight; $('iW').onchange = e => { cfg.weight = Math.min(150, Math.max(35, +e.target.value || 76)); store.set('weight', cfg.weight); };
 $('iLvl').value = cfg.lvl; $('iLvl').onchange = e => { cfg.lvl = Math.min(10, Math.max(1, +e.target.value || 5)); store.set('lvl', cfg.lvl); };
 $('iSnd').checked = store.get('snd', true); audio.enabled = $('iSnd').checked; $('iSnd').onchange = e => { audio.enabled = e.target.checked; store.set('snd', e.target.checked); };
+$('iGhost').checked = store.get('ghostOn', true); $('iGhost').onchange = e => store.set('ghostOn', e.target.checked);
 $('iBots').checked = botsOn; $('iBots').onchange = e => { botsOn = e.target.checked; store.set('bots', botsOn); };
 $('iSim').checked = cfg.sim; $('iSim').onchange = e => { cfg.sim = e.target.checked; store.set('sim', cfg.sim); };
 $('iQ').value = cfg.quality; $('iQ').onchange = e => { store.set('quality', e.target.value); location.reload(); };
