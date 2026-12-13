@@ -109,14 +109,16 @@ function clockPhase() {
   if (h < rise + .8 || h > set - .9) return 'avond';
   return 'dag';
 }
-let realAt = 0;
+let realAt = 0, wxAt = [50.8166, 5.1866];
+// echt weer op de plek van de gekozen wereld
+export function setWxOrigin(o) { if (!o || (o[0] === wxAt[0] && o[1] === wxAt[1])) return; wxAt = o; realAt = 0; amb.real = null; if (amb.wx === 'buiten') fetchReal(); }
 async function fetchReal() {
   if (Date.now() - realAt < 15 * 60e3 && amb.real) return; realAt = Date.now();
   try {
-    const r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=50.8166&longitude=5.1866&current=precipitation,weather_code,cloud_cover');
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${wxAt[0]}&longitude=${wxAt[1]}&current=precipitation,weather_code,cloud_cover`);
     const c = (await r.json()).current, wc = c.weather_code;
     amb.real = c.precipitation > .05 || (wc >= 51 && wc <= 67) || (wc >= 80 && wc <= 99) ? 'regen' : c.cloud_cover > 75 ? 'bewolkt' : 'zon';
-    log('Weer in Sint-Truiden: ' + amb.real + ' (code ' + wc + ', ' + c.cloud_cover + '% bewolkt)');
+    log('Echt weer: ' + amb.real + ' (code ' + wc + ', ' + c.cloud_cover + '% bewolkt)');
   } catch (e) { log('Weer ophalen mislukt: ' + e.message); amb.real = amb.real || 'zon'; }
   applyAmbience();
 }

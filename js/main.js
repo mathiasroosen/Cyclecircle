@@ -5,7 +5,8 @@ import { bt, connectBike, connectHR, sendGrade, demoTick, setDemoTarget } from '
 import { ROUTES, procRoute, cityRoute, netRoute, at, gradeAt, idxAt } from './route.js';
 import { FreeRide } from './free.js';
 import { say, kmTxt } from './voice.js';
-import { amb, setAmbience, applyAmbience, rememberFog, updateAmbience } from './weather.js';
+import { amb, setAmbience, applyAmbience, rememberFog, updateAmbience, setWxOrigin } from './weather.js';
+import { startOrtho, updateOrtho, stopOrtho, orthoCredit } from './ortho.js';
 import { zoneColor } from './workout.js';
 import { wo, tickWorkout, updateWorkoutHUD, renderWorkouts, importZwo, startWorkout, stopWorkout, allWorkouts } from './workout.js';
 import { game, resetGame, tickGame, ghostLap, ghostGap } from './game.js';
@@ -18,7 +19,7 @@ import { fixtures, liveMatch, fixtureText } from './matchday.js';
 import { spLogin, spLogout, spHandleRedirect, spPoll, spToggle, spNext, spPrev, spPlaylists, spConnected } from './spotify.js';
 
 let googleMod = null; // wordt pas geladen als je Google 3D kiest
-const OWN = { 4: 3, 6: 5, 8: 7, 10: 9 };
+const OWN = { 4: 3, 6: 5, 8: 7, 10: 9, 12: 11 };
 async function loadGoogle() {
   const m = await import('./google.js');
   m.google.onFail = err => {
@@ -33,6 +34,8 @@ const WORLDS = [
   { id: 3, name: 'Sint-Truiden', info: 'Eigen 3D-stad · 7 km · langs Stayen', file: 'sinttruiden.json' },
   { id: 5, name: 'Haspengouw-rit', info: 'Eigen 3D · 45 km · Borgloon, Heers, Gingelom', file: 'haspengouw.json' },
   { id: 6, name: 'Haspengouw Google 3D', info: 'Fotorealistisch · 45 km · tot 10% klimmen', file: 'haspengouw.json', google: true },
+  { id: 11, name: 'Mont Ventoux', info: 'Eigen 3D · 54 km · Bédoin–top–Malaucène · 1580 hm', file: 'ventoux.json' },
+  { id: 12, name: 'Mont Ventoux Google 3D', info: 'Fotorealistisch · 54 km · de Reus van de Provence', file: 'ventoux.json', google: true },
   { id: 9, name: 'Tongeren-rit', info: 'Eigen 3D · 50 km · via Borgloon naar Tongeren', file: 'tongeren.json' },
   { id: 10, name: 'Tongeren Google 3D', info: 'Fotorealistisch · 50 km · Basiliek en Grote Markt', file: 'tongeren.json', google: true },
   { id: 7, name: 'Vrij rijden Sint-Truiden', info: 'Eigen 3D · kies zelf je afslagen', file: 'st_vrij.json', free: true },
@@ -75,11 +78,18 @@ function showLoad(t) {
 }
 const tick = () => new Promise(r => setTimeout(r, 30));
 
+// echte luchtfoto's op de grond (instelling Wereld > Luchtfoto's)
+function photo(r, d) {
+  setWxOrigin(d.o);
+  if (!cfg.photo) return;
+  startOrtho(r, d, () => toast('Luchtfoto\'s laden niet (geen verbinding?). Je rijdt verder zonder.', 6000));
+}
 async function setWorld(id) {
   if (rec.cur) await endRide(false);
   stopRace();
   cfg.route = id; store.set('route', id); renderWorlds();
   if (googleMod) googleMod.stopGoogle(scene);
+  stopOrtho();
   sun.castShadow = renderer.shadowMap.enabled;
   try {
     const wd = WORLDS.find(w => w.id === id);
@@ -97,12 +107,12 @@ async function setWorld(id) {
         net.groundAt = (x, z) => { const [q, bi] = net.nearest(x, z, 40); return bi >= 0 ? net.h[bi] : 50; };
       } else {
         showLoad('Stad opbouwen…'); await tick();
-        net = netRoute(d); buildCity(net); buildStadium(W.world, net, false);
+        net = netRoute(d); buildCity(net); buildStadium(W.world, net, false); photo(net, d);
       }
       const st = d.starts[Math.min(d.starts.length - 1, store.get('start', 0))];
       free = new FreeRide(d, st.node, net.groundAt, coords);
       route = free.route; route.google = !!wd.google; route.net = net;
-      $('credit').textContent = wd.google ? 'Google' : d.credit;
+      $('credit').textContent = wd.google ? 'Google' : d.credit + (cfg.photo ? (d.ortho === 'ign' ? ' · Orthophoto © IGN' : ' · Luchtfoto © Digitaal Vlaanderen') : '');
     } else if (wd && wd.file) {
       const d = await loadCity(wd.file);
       if (wd.google) {
@@ -111,16 +121,16 @@ async function setWorld(id) {
         googleMod = googleMod || await loadGoogle();
         clearWorld();
         const base = cityRoute(d);
-        const pts = googleMod.startGoogle(scene, cam, renderer, cfg.gkey, base, cfg.quality);
+        const pts = googleMod.startGoogle(scene, cam, renderer, cfg.gkey, base, cfg.quality, d.o);
         route = cityRoute({ ...d, pts: d.pts.map((p, i) => [pts[i][0], pts[i][1], p[2]]) });
         route.google = true; route.groundAt = () => null; sun.castShadow = false; gOff = null;
         scene.fog.near = 600; scene.fog.far = 6000;
         buildStadium(W.world, route, true);
       } else {
         showLoad('Stad opbouwen…'); await tick();
-        route = cityRoute(d); buildCity(route); buildStadium(W.world, route, false);
+        route = cityRoute(d); buildCity(route); buildStadium(W.world, route, false); photo(route, d);
       }
-      $('credit').textContent = wd.google ? 'Google' : d.credit;
+      $('credit').textContent = wd.google ? 'Google' : d.credit + (cfg.photo ? (d.ortho === 'ign' ? ' · Orthophoto © IGN' : ' · Luchtfoto © Digitaal Vlaanderen') : '');
     } else {
       showLoad('Parcours opbouwen…'); await tick();
       route = procRoute(id); buildProcWorld(route); buildStadium(W.world, route, false); $('credit').textContent = '';
@@ -463,7 +473,7 @@ function frame(now) {
   if (riding) { physics(dt); elapsed += dt; tickWorkout(dt); }
   if (riding) {
     if (!rec.cur) startRide((WORLDS.find(w => w.id === cfg.route) || {}).name || route.name, !!route.city);
-    const a0 = at(route, dist), ll = route.city ? toLatLon(a0.x, a0.z) : [null, null];
+    const a0 = at(route, dist), ll = route.city ? toLatLon(a0.x, a0.z, route.city.o) : [null, null];
     sample(now, { p: live.power, c: live.cadence, hr: live.hr && now - live.hrAt < 6000 ? live.hr : 0, v: speed, dist: dist - rideStart, alt: a0.y, lat: ll[0], lon: ll[1], climb });
   }
   if (free) { const sh = free.update(dist); if (sh || free.route !== route) { dist -= sh; rideStart -= sh; const g = route.google, n = route.net; route = free.route; route.google = g; route.net = n; drawProfileBase(); } }
@@ -530,6 +540,7 @@ function frame(now) {
     const ahead = at(route, dist + la); cam.lookAt(ahead.x, ahead.y + gy + V[3], ahead.z);
   }
   followSun(rider.position);
+  if (!route.google) updateOrtho(rider.position, now);
   if (now - cullT > 500) { cullT = now; W.cullChunks(rider.position, cfg.quality === 'hoog' ? 1300 : 900); }
   // matchdag op Stayen
   if (hasStadium()) {
@@ -607,6 +618,7 @@ $('iFtp').value = cfg.ftp; $('iFtp').onchange = e => { const v = Math.round(+e.t
 $('iErg').checked = cfg.erg; $('iErg').onchange = e => { cfg.erg = e.target.checked; store.set('erg', cfg.erg); };
 $('iZwo').onchange = e => { importZwo([...e.target.files]); e.target.value = ''; };
 renderWorkouts();
+$('iPhoto').checked = cfg.photo; $('iPhoto').onchange = e => { cfg.photo = e.target.checked; store.set('photo', cfg.photo); if (!WORLDS.find(w => w.id === cfg.route)?.google) setWorld(cfg.route); };
 $('iTime').value = amb.time; $('iTime').onchange = e => setAmbience(e.target.value, null);
 $('iWx').value = amb.wx; $('iWx').onchange = e => setAmbience(null, e.target.value);
 $('iVoice').checked = store.get('voice', true); $('iVoice').onchange = e => store.set('voice', e.target.checked);

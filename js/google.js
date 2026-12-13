@@ -6,18 +6,19 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { log } from './state.js';
 
 // Moet gelijk zijn aan tools/prep.py
-const LAT0 = 50.8166, LON0 = 5.1866, KX = 111320 * Math.cos(LAT0 * Math.PI / 180), KZ = 110574;
+let LAT0 = 50.8166, LON0 = 5.1866, KX = 111320 * Math.cos(LAT0 * Math.PI / 180); const KZ = 110574;
+const ST = [50.8166, 5.1866];
 const D2R = Math.PI / 180;
 
 export const google = { tiles: null, active: false };
 const ray = new THREE.Raycaster(); ray.firstHitOnly = true;
 const DOWN = new THREE.Vector3(0, -1, 0);
 
-export function startGoogle(scene, cam, renderer, key, route, quality = 'hoog') {
+export function startGoogle(scene, cam, renderer, key, route, quality = 'hoog', origin = ST) {
   // Eén tegelset per sessie hergebruiken: elke nieuwe set kost een root-aanvraag (dagquotum)
   let tiles = google.tiles;
   if (tiles) {
-    scene.add(tiles.group); google.active = true; tiles.setCamera(cam);
+    setFrame(tiles, origin); scene.add(tiles.group); google.active = true; tiles.setCamera(cam);
     return mapRoute(route);
   }
   tiles = new TilesRenderer();
@@ -31,24 +32,27 @@ export function startGoogle(scene, cam, renderer, key, route, quality = 'hoog') 
   tiles.setResolutionFromRenderer(cam, renderer);
 
   // Lokaal assenstelsel: x = oost, y = omhoog, z = zuid, oorsprong op de Grote Markt
-  const enu = new THREE.Matrix4();
-  tiles.ellipsoid.getEastNorthUpFrame(LAT0 * D2R, LON0 * D2R, 0, enu);
-  const rot = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
-  const toLocal = rot.multiply(enu.clone().invert());
-  tiles.group.matrixAutoUpdate = false;
-  tiles.group.matrix.copy(toLocal);
-  tiles.group.updateMatrixWorld(true);
+  google.tiles = tiles; setFrame(tiles, origin);
   scene.add(tiles.group);
 
   tiles.addEventListener('load-error', e => { log('Google-tegel fout: ' + (e.error && e.error.message)); if (!google.gotRoot && google.onFail) google.onFail(e.error); });
   tiles.addEventListener('load-tile-set', () => { google.gotRoot = true; });
   // fotogrammetrie zonder tonemapping: kleuren zoals op de foto
   tiles.addEventListener('load-model', ({ scene: m }) => m.traverse(o => { if (o.material) { o.material.toneMapped = false; } }));
-  google.tiles = tiles; google.active = true; google.toLocal = toLocal;
+  google.active = true;
 
   return mapRoute(route);
 }
 
+// oorsprong van het lokale assenstelsel (per wereld): x = oost, y = omhoog, z = zuid
+function setFrame(tiles, o) {
+  LAT0 = o[0]; LON0 = o[1]; KX = 111320 * Math.cos(LAT0 * Math.PI / 180);
+  const enu = new THREE.Matrix4();
+  tiles.ellipsoid.getEastNorthUpFrame(LAT0 * D2R, LON0 * D2R, 0, enu);
+  const toLocal = new THREE.Matrix4().makeRotationX(-Math.PI / 2).multiply(enu.clone().invert());
+  tiles.group.matrixAutoUpdate = false; tiles.group.matrix.copy(toLocal); tiles.group.updateMatrixWorld(true);
+  google.toLocal = toLocal;
+}
 // Parcourspunten exact omzetten naar het Google-assenstelsel
 function mapRoute(route) {
   const v = new THREE.Vector3(), tiles = google.tiles, toLocal = google.toLocal;
@@ -77,7 +81,7 @@ export function updateGoogle(cam, renderer) {
 // Hoogte van de echte grond onder (x, z), of null als er nog geen tegel is
 export function googleGround(x, z) {
   if (!google.active) return null;
-  ray.set(new THREE.Vector3(x, 2000, z), DOWN);
+  ray.set(new THREE.Vector3(x, 6000, z), DOWN);
   const hit = ray.intersectObject(google.tiles.group, true)[0];
   return hit ? hit.point.y : null;
 }

@@ -1,8 +1,8 @@
 // Ritten opslaan (IndexedDB), overzicht en FIT-export voor Strava/Garmin
 import { $, fmt, toast, log } from './state.js';
 
-const LAT0 = 50.8166, LON0 = 5.1866, KX = 111320 * Math.cos(LAT0 * Math.PI / 180), KZ = 110574;
-export const toLatLon = (x, z) => [-z / KZ + LAT0, x / KX + LON0];
+const KZ = 110574;
+export const toLatLon = (x, z, o = [50.8166, 5.1866]) => [-z / KZ + o[0], x / (111320 * Math.cos(o[0] * Math.PI / 180)) + o[1]];
 
 /* ---------- opslag ---------- */
 let dbP = null;

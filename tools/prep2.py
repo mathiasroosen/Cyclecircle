@@ -2,7 +2,7 @@
 import json,math,heapq,os,sys,urllib.request
 from PIL import Image
 raw,wpf,out,name=sys.argv[1:5];GS=float(sys.argv[5]);BR=float(sys.argv[6])
-LAT0,LON0=50.8166,5.1866
+LAT0,LON0=float(os.environ.get('LAT0',50.8166)),float(os.environ.get('LON0',5.1866))
 KX=111320*math.cos(math.radians(LAT0));KZ=110574
 P=lambda lon,lat:((lon-LON0)*KX,-(lat-LAT0)*KZ)
 inv=lambda x,z:(x/KX+LON0,-z/KZ+LAT0)
@@ -61,6 +61,18 @@ for i in range(len(pts)-1):
 for _ in range(2):res=[res[0]]+[((res[i-1][0]+2*res[i][0]+res[i+1][0])/4,(res[i-1][1]+2*res[i][1]+res[i+1][1])/4) for i in range(1,len(res)-1)]+[res[-1]]
 N=len(res);H=[elev(*inv(*p)) for p in res]
 for _ in range(14):H=[(H[(i-1)%N]+2*H[i]+H[(i+1)%N])/4 for i in range(N)]
+SM=float(os.environ.get('SMOOTH',0))
+if SM:  # bergwegen: hoogte langs de weg sterk gladstrijken (DEM meet naast de weg in steile flanken)
+    import numpy as np
+    k=int(SM*3/4);w=np.exp(-0.5*(np.arange(-k,k+1)*4/SM)**2);w/=w.sum()
+    a=np.array(H);ext=np.concatenate([a[-k:],a,a[:k]]);H=list(np.convolve(ext,w,'valid'))
+    MG=float(os.environ.get('MAXG',0.14))
+    for _ in range(400):  # resterende pieken afvlakken
+        ch=0
+        for i in range(N):
+            j=(i+1)%N
+            if abs(H[j]-H[i])>MG*4:m=(H[i]+H[j])/2;H[i]=m-MG*2*(1 if H[j]>H[i] else -1)*.98;H[j]=m+MG*2*(1 if H[j]>H[i] else -1)*.98;ch+=1
+        if not ch:break
 segs=[];cur=0
 for i,nm in enumerate(names):
     if i==0 or nm!=names[i-1]:segs.append([i,nm])
@@ -75,7 +87,7 @@ def near(x,z,R):
                 d=math.dist(res[i],(x,z))
                 if d<best:best=d
     return best
-xs=[p[0] for p in res];zs=[p[1] for p in res];M=700
+xs=[p[0] for p in res];zs=[p[1] for p in res];M=int(os.environ.get('MARGIN',700))
 minx,maxx,minz,maxz=min(xs)-M,max(xs)+M,min(zs)-M,max(zs)+M
 nx=int((maxx-minx)/GS)+1;nz=int((maxz-minz)/GS)+1
 grid=[round(elev(*inv(minx+i*GS,minz+j*GS))) if GS>=40 else round(elev(*inv(minx+i*GS,minz+j*GS)),1) for j in range(nz) for i in range(nx)]
@@ -102,7 +114,7 @@ for l in D['landuse']:
         lu.append({'c':l['c'],'p':[[round(a,1),round(c,1)] for a,c in q[:-1]]})
 wps=[{'n':w['n'],'i':min(range(N),key=lambda i:math.dist(res[i],P(w['ll'][1],w['ll'][0])))} for w in WP]
 data={'name':name,'pts':[[round(x,1),round(z,1),round(h,2)] for (x,z),h in zip(res,H)],'streets':segs,
- 'grid':{'x0':round(minx,1),'z0':round(minz,1),'s':GS,'nx':nx,'nz':nz,'h':grid},'roads':oroads,'buildings':ob,'landuse':lu,'wp':wps,
+ 'biome':os.environ.get('BIOME',''),'o':[LAT0,LON0],'ortho':os.environ.get('ORTHO','vl'),'grid':{'x0':round(minx,1),'z0':round(minz,1),'s':GS,'nx':nx,'nz':nz,'h':grid},'roads':oroads,'buildings':ob,'landuse':lu,'wp':wps,
  'credit':'Kaartdata © OpenStreetMap-bijdragers via Overture Maps · Hoogte: Mapzen Terrain Tiles (AWS)'}
 json.dump(data,open(out,'w'),separators=(',',':'))
 L=sum(math.dist(res[i],res[(i+1)%N]) for i in range(N));g=[(H[(i+5)%N]-H[i])/20 for i in range(N)]

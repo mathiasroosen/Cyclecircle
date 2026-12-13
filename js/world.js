@@ -380,9 +380,22 @@ fieldMat.onBeforeCompile = sh => {
       diffuseColor.rgb = mix(diffuseColor.rgb, cc * (.62 + .45 * texture2D(map, vMapUv).g), clamp(vRur, 0., 1.) * .9);
     }`);
 };
+// weerstation op de top van de Mont Ventoux (44,1741 N 5,2789 O)
+function summitTower(d, r) {
+  const [la0, lo0] = d.o, KX = 111320 * Math.cos(la0 * Math.PI / 180); let x = (5.27894 - lo0) * KX, z = -(44.17405 - la0) * 110574;
+  { const [q, bi] = r.nearest(x, z, 40); if (bi >= 0 && q < 32) { const p = r.pts[bi]; let dx = x - p[0], dz = z - p[1]; const l = Math.hypot(dx, dz); if (l < .1) { dx = 0; dz = -1; } else { dx /= l; dz /= l; } x = p[0] + dx * 32; z = p[1] + dz * 32; } }
+  let y = 0; { const G = d.grid, i = Math.round((x - G.x0) / G.s), j = Math.round((z - G.z0) / G.s); y = G.h[Math.max(0, Math.min(G.nz - 1, j)) * G.nx + Math.max(0, Math.min(G.nx - 1, i))]; }
+  const g = new THREE.Group(), white = new THREE.MeshLambertMaterial({ color: 0xf2f1ec }), red = new THREE.MeshLambertMaterial({ color: 0xd8262c });
+  const base = new THREE.Mesh(new THREE.BoxGeometry(34, 12, 18), white); base.position.y = 6; g.add(base);
+  const t1 = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 5, 26, 16), white); t1.position.set(4, 25, 0); g.add(t1);
+  for (let k = 0; k < 5; k++) { const s = new THREE.Mesh(new THREE.CylinderGeometry(2.2 - k * .3, 2.4 - k * .3, 5, 12), k % 2 ? white : red); s.position.set(4, 40.5 + k * 5, 0); g.add(s); }
+  const ant = new THREE.Mesh(new THREE.CylinderGeometry(.25, .35, 16, 6), red); ant.position.set(4, 71, 0); g.add(ant);
+  g.traverse(o => { o.castShadow = o.receiveShadow = true; });
+  g.position.set(x, y - 2, z); return g;
+}
 export function buildCity(r) {
   const w = clearWorld(); seed = 777;
-  const d = r.city, G = d.grid, free = !!d.free;
+  const d = r.city, G = d.grid, free = !!d.free, berg = d.biome === 'berg';
   if (free && !d.roads) d.roads = d.edges.map(e => ({ c: e.c, p: e.p.map(q => [q[0], q[1]]) }));
   // Bebouwing rasteren (4 m) voor bomen/lantaarns
   const built = new Set(), CB = 4;
@@ -403,12 +416,15 @@ export function buildCity(r) {
   const th = (x, z) => {
     const fx = Math.min(G.nx - 1.001, Math.max(0, (x - G.x0) / G.s)), fz = Math.min(G.nz - 1.001, Math.max(0, (z - G.z0) / G.s));
     const i = Math.floor(fx), j = Math.floor(fz), a = fx - i, b = fz - j, v = (ii, jj) => H[jj * G.nx + ii];
-    return (v(i, j) * (1 - a) + v(i + 1, j) * a) * (1 - b) + (v(i, j + 1) * (1 - a) + v(i + 1, j + 1) * a) * b;
+    // zelfde driehoeken als het terreinnet (diagonaal van (i+1,j) naar (i,j+1)), zodat alles exact op de grond staat
+    if (a + b < 1) return v(i, j) + a * (v(i + 1, j) - v(i, j)) + b * (v(i, j + 1) - v(i, j));
+    return v(i + 1, j + 1) + (1 - a) * (v(i, j + 1) - v(i + 1, j + 1)) + (1 - b) * (v(i + 1, j) - v(i + 1, j + 1));
   };
+  r.th = th;
   r.groundAt = free ? th : (x, z) => { const [q, bi] = r.nearest(x, z, 6); return bi >= 0 && q < 5.5 ? r.h[bi] : th(x, z); };
   {
     const v = [], c = [], uv = [], idx = [];
-    const g1 = new THREE.Color(0x4d7f35), g2 = new THREE.Color(0x76a04c), pave = new THREE.Color(0xa7a197), tmp = new THREE.Color();
+    const bergRock = new THREE.Color(), g1 = new THREE.Color(0x4d7f35), g2 = new THREE.Color(0x76a04c), pave = new THREE.Color(0xa7a197), tmp = new THREE.Color();
     // groen (boomgaard, park, sportveld) krijgt gras in plaats van akkers
     const green = new Set();
     for (const l of (d.landuse || [])) {
@@ -421,6 +437,11 @@ export function buildCity(r) {
       let u = 0; const ci = Math.floor(x / 20), cj = Math.floor(z / 20);
       for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (urban.has((ci + a) + ',' + (cj + b))) u++;
       tmp.copy(g1).lerp(g2, (Math.sin(x * .013) * Math.cos(z * .011) + 1) / 2).lerp(pave, Math.min(1, u / 4) * .92);
+      if (berg) { // bos onderaan, kale witte kalksteen boven ~1500 m
+        const hh = H[j * G.nx + i], k = Math.min(1, Math.max(0, (hh - 1380) / 220)), n = (Math.sin(x * .021) * Math.cos(z * .017) + 1) / 2;
+        tmp.setRGB(.2 + n * .06, .3 + n * .07, .15).lerp(bergRock.setRGB(.7 + n * .06, .68 + n * .06, .63 + n * .05), k).lerp(pave, Math.min(1, u / 4) * .92);
+        c.push(tmp.r, tmp.g, tmp.b); rur.push(0); continue;
+      }
       c.push(tmp.r, tmp.g, tmp.b); rur.push(u ? 0 : green.has(ci + ',' + cj) ? .12 : 1);
     }
     for (let j = 0; j < G.nz - 1; j++) for (let i = 0; i < G.nx - 1; i++) { const a = j * G.nx + i, b = a + 1, e = a + G.nx, f = e + 1; idx.push(a, e, b, b, e, f); }
@@ -563,6 +584,7 @@ export function buildCity(r) {
     for (const side of [1, -1]) {
       const off = 3.6 + 1.6, x = p[0] + nx * off * side, z = p[1] + nz * off * side;
       if (isBuilt(x + nx * side * 2, z + nz * side * 2) || isBuilt(x, z)) continue;
+      if (berg && (r.h[i] > 1420 || rnd() < .5)) continue;
       if ((k + (side > 0 ? 0 : 1)) % 2 === 0) trees.add(x + nx * side * 1.4, r.h[i], z + nz * side * 1.4, .75 + rnd() * .35);
       else if (k % 2 === 1 && um[i]) lp.add(x, r.h[i], z, Math.atan2(-nx * side, -nz * side));
     }
@@ -580,15 +602,19 @@ export function buildCity(r) {
       (l.c === 'orchard' ? bloom : trees).add(x, th(x, z), z, sc * (.85 + rnd() * .3)); k++;
     }
   }
-  for (let t = 0; t < 30000 && trees.meshes[0].count < 2600; t++) {
-    const x = G.x0 + rnd() * G.nx * G.s, z = G.z0 + rnd() * G.nz * G.s;
+  for (let t = 0; t < (berg ? 120000 : 30000) && trees.meshes[0].count < (berg ? 8500 : 2600); t++) {
+    // bergen: dichter bos dicht bij de weg, niets op de kale top
+    const near = berg && rnd() < .7, i = Math.floor(rnd() * r.N), pp = r.pts[i];
+    const x = near ? pp[0] + (rnd() - .5) * 260 : G.x0 + rnd() * G.nx * G.s, z = near ? pp[1] + (rnd() - .5) * 260 : G.z0 + rnd() * G.nz * G.s;
     if (isBuilt(x, z) || urban.has(Math.floor(x / 20) + ',' + Math.floor(z / 20)) && rnd() < .85) continue;
     const [q] = r.nearest(x, z, 30); if (q < 8) continue;
-    trees.add(x, th(x, z), z, .7 + rnd() * .7);
+    const y = th(x, z); if (berg && (y > 1560 || y > 1420 && rnd() < (y - 1420) / 140)) continue;
+    trees.add(x, y, z, berg ? .55 + rnd() * .5 : .7 + rnd() * .7);
   }
+  if (berg) w.add(summitTower(d, r));
   w.add(...trees.meshes, ...bloom.meshes, ...lp.meshes);
   if (!free) addStreetLife(w, r, um, isBuilt);
-  scene.fog.near = 160; scene.fog.far = 1200;
+  scene.fog.near = berg ? 500 : 160; scene.fog.far = berg ? 7000 : 1200;
 }
 
 /* ---------- renner ---------- */

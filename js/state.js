@@ -41,6 +41,7 @@ export const live = { power: 0, cadence: 0, hr: 0, src: '', powerAt: 0, cadAt: 0
 export const cfg = {
   weight: store.get('weight', 76),      // renner (kg)
   ftp: store.get('ftp', 200),           // functioneel drempelvermogen (W)
+  photo: store.get('photo', true),     // luchtfoto's over het eigen 3D-reliëf
   erg: store.get('erg', true),          // slimme trainer volgt doelvermogen
   bike: 10,                             // fiets (kg)
   lvl: store.get('lvl', 5),
