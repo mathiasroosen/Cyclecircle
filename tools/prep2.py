@@ -21,14 +21,14 @@ def elev(lon,lat):
     x0,y0=math.floor(fx),math.floor(fy);a,b=fx-x0,fy-y0
     return (px(x0,y0)*(1-a)+px(x0+1,y0)*a)*(1-b)+(px(x0,y0+1)*(1-a)+px(x0+1,y0+1)*a)*b
 W={'primary':1.5,'secondary':1.15,'tertiary':1,'residential':1,'unclassified':1,'living_street':1.1,'cycleway':.85,'service':1.7,'unknown':1.6,'pedestrian':1.3,'track':1.25}
-G={};key=lambda p:(round(p[0],6),round(p[1],6));ename={}
+G={};key=lambda p:(round(p[0],6),round(p[1],6));ename={};esurf={}
 for r in D['roads']:
     if r['c'] not in W:continue
     if r['c']=='track' and r.get('s') not in ('paved','asphalt','concrete'):continue
     w=W[r['c']];pts=r['p']
     for a,b in zip(pts,pts[1:]):
         A,B=key(a),key(b);d=math.dist(P(*a),P(*b))*w
-        G.setdefault(A,[]).append((B,d));G.setdefault(B,[]).append((A,d));ename[(A,B)]=ename[(B,A)]=r['n']
+        G.setdefault(A,[]).append((B,d));G.setdefault(B,[]).append((A,d));ename[(A,B)]=ename[(B,A)]=r['n'];esurf[(A,B)]=esurf[(B,A)]=r.get('s')
 nodes=list(G)
 def snap(lat,lon):
     p=P(lon,lat);return min(nodes,key=lambda n:math.dist(P(*n),p))
@@ -54,10 +54,11 @@ for n in route:
     if len(out_)>=2 and out_[-2]==n:out_.pop();continue
     out_.append(n)
 route=out_
-pts=[P(*n) for n in route];res=[];names=[]
+pts=[P(*n) for n in route];res=[];names=[];surf=[]
 for i in range(len(pts)-1):
-    a,b=pts[i],pts[i+1];L=math.dist(a,b);nm=ename.get((route[i],route[i+1]));t=0
-    while t<L:res.append((a[0]+(b[0]-a[0])*t/L,a[1]+(b[1]-a[1])*t/L));names.append(nm);t+=4
+    a,b=pts[i],pts[i+1];L=math.dist(a,b);nm=ename.get((route[i],route[i+1]));sf=esurf.get((route[i],route[i+1]));t=0
+    while t<L:res.append((a[0]+(b[0]-a[0])*t/L,a[1]+(b[1]-a[1])*t/L));names.append(nm);surf.append(sf);t+=4
+assert len(surf)==len(res)
 for _ in range(2):res=[res[0]]+[((res[i-1][0]+2*res[i][0]+res[i+1][0])/4,(res[i-1][1]+2*res[i][1]+res[i+1][1])/4) for i in range(1,len(res)-1)]+[res[-1]]
 N=len(res);H=[elev(*inv(*p)) for p in res]
 for _ in range(14):H=[(H[(i-1)%N]+2*H[i]+H[(i+1)%N])/4 for i in range(N)]
@@ -74,6 +75,11 @@ if SM:  # bergwegen: hoogte langs de weg sterk gladstrijken (DEM meet naast de w
             if abs(H[j]-H[i])>MG*4:m=(H[i]+H[j])/2;H[i]=m-MG*2*(1 if H[j]>H[i] else -1)*.98;H[j]=m+MG*2*(1 if H[j]>H[i] else -1)*.98;ch+=1
         if not ch:break
 segs=[];cur=0
+cob=[];_c=[i for i,sf in enumerate(surf) if sf in ('paving_stones','sett','cobblestone','unhewn_cobblestone')]
+for i in _c:
+    if cob and i-cob[-1][1]<=3:cob[-1][1]=i
+    else:cob.append([i,i])
+cob=[c for c in cob if c[1]-c[0]>=8]
 for i,nm in enumerate(names):
     if i==0 or nm!=names[i-1]:segs.append([i,nm])
 # nabijheid
@@ -113,7 +119,7 @@ for l in D['landuse']:
     elif l['c'] in('orchard','forest','park') and near(cx,cz,250)<250 and len(q)<400:
         lu.append({'c':l['c'],'p':[[round(a,1),round(c,1)] for a,c in q[:-1]]})
 wps=[{'n':w['n'],'i':min(range(N),key=lambda i:math.dist(res[i],P(w['ll'][1],w['ll'][0])))} for w in WP]
-data={'name':name,'pts':[[round(x,1),round(z,1),round(h,2)] for (x,z),h in zip(res,H)],'streets':segs,
+data={'name':name,'pts':[[round(x,1),round(z,1),round(h,2)] for (x,z),h in zip(res,H)],'streets':segs,'cob':cob,
  'biome':os.environ.get('BIOME',''),'o':[LAT0,LON0],'ortho':os.environ.get('ORTHO','vl'),'grid':{'x0':round(minx,1),'z0':round(minz,1),'s':GS,'nx':nx,'nz':nz,'h':grid},'roads':oroads,'buildings':ob,'landuse':lu,'wp':wps,
  'credit':'Kaartdata © OpenStreetMap-bijdragers via Overture Maps · Hoogte: Mapzen Terrain Tiles (AWS)'}
 json.dump(data,open(out,'w'),separators=(',',':'))

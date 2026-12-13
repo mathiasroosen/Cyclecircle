@@ -54,6 +54,7 @@ export function cityRoute(d) {
   d.streets.forEach(([i, n], k) => { const e = k + 1 < d.streets.length ? d.streets[k + 1][0] : N; for (let j = i; j < e; j++) names[j] = n; });
   const r = finish({ kind: 'city', name: d.name, pts, h, names, city: d });
   r.start = r.s[d.wp[0].i];
+  r.cob = new Uint8Array(N); for (const [a, b] of (d.cob || [])) for (let i = a; i <= b && i < N; i++) r.cob[i] = 1;
   return r;
 }
 

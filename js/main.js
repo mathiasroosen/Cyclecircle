@@ -19,7 +19,7 @@ import { fixtures, liveMatch, fixtureText } from './matchday.js';
 import { spLogin, spLogout, spHandleRedirect, spPoll, spToggle, spNext, spPrev, spPlaylists, spConnected } from './spotify.js';
 
 let googleMod = null; // wordt pas geladen als je Google 3D kiest
-const OWN = { 4: 3, 6: 5, 8: 7, 10: 9, 12: 11 };
+const OWN = { 4: 3, 6: 5, 8: 7, 10: 9, 12: 11, 14: 13 };
 async function loadGoogle() {
   const m = await import('./google.js');
   m.google.onFail = err => {
@@ -36,6 +36,8 @@ const WORLDS = [
   { id: 6, name: 'Haspengouw Google 3D', info: 'Fotorealistisch · 45 km · tot 10% klimmen', file: 'haspengouw.json', google: true },
   { id: 11, name: 'Mont Ventoux', info: 'Eigen 3D · 54 km · Bédoin–top–Malaucène · 1580 hm', file: 'ventoux.json' },
   { id: 12, name: 'Mont Ventoux Google 3D', info: 'Fotorealistisch · 54 km · de Reus van de Provence', file: 'ventoux.json', google: true },
+  { id: 13, name: 'Ronde van Vlaanderen', info: 'Eigen 3D · 35 km · Oude Kwaremont, Paterberg, Koppenberg', file: 'ronde.json' },
+  { id: 14, name: 'Ronde Google 3D', info: 'Fotorealistisch · 35 km · kasseien en hellingen', file: 'ronde.json', google: true },
   { id: 9, name: 'Tongeren-rit', info: 'Eigen 3D · 50 km · via Borgloon naar Tongeren', file: 'tongeren.json' },
   { id: 10, name: 'Tongeren Google 3D', info: 'Fotorealistisch · 50 km · Basiliek en Grote Markt', file: 'tongeren.json', google: true },
   { id: 7, name: 'Vrij rijden Sint-Truiden', info: 'Eigen 3D · kies zelf je afslagen', file: 'st_vrij.json', free: true },
@@ -150,7 +152,7 @@ async function setWorld(id) {
 
 /* ---------- fysica ---------- */
 function step(P, sp, d, m, cda, dt) {
-  const g = gradeAt(route, d), G = 9.81, crr = .0045, rho = 1.2, th = Math.atan(g), v = Math.max(sp, .6);
+  const g = gradeAt(route, d), G = 9.81, crr = route.cob && route.cob[idxAt(route, d)] ? .013 : .0045, rho = 1.2, th = Math.atan(g), v = Math.max(sp, .6);
   const F = P / v - .5 * rho * cda * sp * sp - m * G * (crr * Math.cos(th) + Math.sin(th));
   sp = Math.max(0, sp + F / (m + 1.5) * dt); if (P < 1 && sp < .3) sp = 0; return sp;
 }
@@ -536,6 +538,7 @@ function frame(now) {
     const cd = V[0] * (route.city || camMode !== 'achter' ? 1 : 1.25), ch = V[1];
     const back = at(route, dist - cd);
     cam.position.set(a.x - Math.sin(camYaw) * cd, Math.max(back.y, a.y) + gy + ch, a.z - Math.cos(camYaw) * cd);
+    if (route.cob && route.cob[idxAt(route, dist)] && speed > .5) { const k = Math.min(1, speed / 9) * .045; cam.position.x += (Math.random() - .5) * k; cam.position.y += (Math.random() - .5) * k * 1.6; } // kasseien trillen
     const la = route.google && camMode === 'achter' ? 24 : V[2];
     const ahead = at(route, dist + la); cam.lookAt(ahead.x, ahead.y + gy + V[3], ahead.z);
   }

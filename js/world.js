@@ -76,6 +76,18 @@ export const roadTex = canvasTex(128, 512, (x, w, h) => {
 // wegdek: droog mat, nat glanzend met weerspiegelde lucht (zie weather.js)
 export const roadMats = new Map();
 function roadMat(tex, extra) { const k = tex.uuid + (extra.side || 0) + extra.polygonOffsetFactor; if (!roadMats.has(k)) roadMats.set(k, new THREE.MeshStandardMaterial({ map: tex, roughness: .95, metalness: 0, envMapIntensity: 0, ...extra })); return roadMats.get(k); }
+// kasseien: rijen ronde, grijsbruine stenen
+export const cobTex = canvasTex(256, 256, (x, w, h) => {
+  x.fillStyle = '#3c3a36'; x.fillRect(0, 0, w, h);
+  const sw = 21, sh = 16;
+  for (let row = 0; row * sh < h; row++) for (let c = -1; c * sw < w; c++) {
+    const ox = c * sw + (row % 2 ? sw / 2 : 0) + (rnd() - .5) * 3, oy = row * sh + (rnd() - .5) * 2, l = 92 + rnd() * 50, t = rnd();
+    x.fillStyle = `rgb(${l + 8 * t | 0},${l + 3 | 0},${l - 6 * t | 0})`;
+    x.beginPath(); x.ellipse(ox + sw / 2, oy + sh / 2, sw / 2 - 1.6, sh / 2 - 1.6, (rnd() - .5) * .2, 0, 6.283); x.fill();
+    x.fillStyle = 'rgba(255,255,255,.14)'; x.beginPath(); x.ellipse(ox + sw / 2 - 2, oy + sh / 2 - 2, sw / 4, sh / 5, 0, 0, 6.283); x.fill();
+  }
+});
+cobTex.repeat.set(3.5, 1);
 export const roadTex2 = canvasTex(128, 128, (x, w, h) => { x.fillStyle = '#50545a'; x.fillRect(0, 0, w, h); speckle(x, w, h, 2500, ['#5a5e63', '#464a4f', '#3f4348']); });
 // Stoeptegels
 export const paveTex = canvasTex(128, 128, (x, w, h) => {
@@ -177,18 +189,18 @@ export function clearWorld() {
   return world;
 }
 
-function ribbon(r, W, lift, tex, uScale = 12) {
+function ribbon(r, W, lift, tex, uScale = 12, from = 0, to = r.N, off = -3) {
   const v = [], uv = [], idx = [];
-  for (let i = 0; i <= r.N; i++) {
+  for (let i = from; i <= to; i++) {
     const p = r.pts[i % r.N], q = r.pts[(i + 1) % r.N], o = r.pts[(i - 1 + r.N) % r.N];
     const dx = q[0] - o[0], dz = q[1] - o[1], l = Math.hypot(dx, dz) || 1, nx = -dz / l, nz = dx / l, y = r.h[i % r.N] + lift;
     v.push(p[0] + nx * W, y, p[1] + nz * W, p[0] - nx * W, y, p[1] - nz * W);
-    const u = r.s[i] / uScale; uv.push(0, u, 1, u);
-    if (i < r.N) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    const u = r.s[i % r.N] / uScale; uv.push(0, u, 1, u);
+    if (i < to) { const a = (i - from) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
-  const m = new THREE.Mesh(g, roadMat(tex, { polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+  const m = new THREE.Mesh(g, roadMat(tex, { side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: off, polygonOffsetUnits: off }));
   m.receiveShadow = true; return m;
 }
 // Stoep met boordsteen aan beide kanten van het parcours
@@ -473,7 +485,12 @@ export function buildCity(r) {
   // Parcours + stoepen
   const urbanAt = (x, z) => { const ci = Math.floor(x / 20), cj = Math.floor(z / 20); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (urban.has((ci + a) + ',' + (cj + b))) return true; return false; };
   const raw = r.pts.map(p => urbanAt(p[0], p[1]) ? 1 : 0), um = raw.map((_, i) => { let m = 0; for (let k = -6; k <= 6; k++) m = Math.max(m, raw[(i + k + r.N) % r.N]); return m; });
-  if (!free) w.add(ribbon(r, 3.6, .18, roadTex), sidewalks(r, 3.6, 2.2, .18, i => um[i] ? 2.2 : 0));
+  if (!free) {
+    // asfalt en kasseien naast elkaar (niet over elkaar: dat geeft dieptegevechten)
+    const cob = (d.cob || []).filter(c => c[1] > c[0]).sort((x, y) => x[0] - y[0]);
+    let at = 0; for (const [a, b] of cob) { if (a > at) w.add(ribbon(r, 3.6, .18, roadTex, 12, at, a)); w.add(ribbon(r, 3.6, .18, cobTex, 1.9, a, b)); at = b; }
+    w.add(ribbon(r, 3.6, .18, roadTex, 12, at, r.N), sidewalks(r, 3.6, 2.2, .18, i => um[i] ? 2.2 : 0));
+  }
 
   // Gebouwen: gevels met ramen, schuine daken bij kleine panden
   {
