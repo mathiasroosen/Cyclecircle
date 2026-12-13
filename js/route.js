@@ -70,3 +70,19 @@ export function at(r, d) {
   return { x: a[0] + (b[0] - a[0]) * t, z: a[1] + (b[1] - a[1]) * t, y: r.h[i] + (r.h[j] - r.h[i]) * t, i };
 }
 export function gradeAt(r, d) { const a = at(r, d - 15), b = at(r, d + 15); return (b.y - a.y) / 30; }
+
+// Open pad (vrij rijden): geen lus, lengte = laatste punt
+export function makePath(pts, h, names, city) {
+  const N = pts.length, s = [0];
+  for (let i = 1; i < N; i++) s.push(s[i - 1] + Math.max(.01, Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])));
+  s.push(s[N - 1] + .01);
+  return { kind: 'free', free: true, name: city.name, pts, h, names, city, N, s, len: s[N - 1] + .01, base: Math.min(...h), climb: 0, start: 0 };
+}
+
+// Net van alle wegpunten (voor wereldopbouw en stadion)
+export function netRoute(d, coords) {
+  const pts = [], h = [];
+  d.edges.forEach((e, i) => e.p.forEach((q, k) => { const c = coords ? coords[i][k] : q; pts.push([c[0], c[1]]); h.push(q[2]); }));
+  const r = finish({ kind: 'net', name: d.name, pts, h, city: d, start: 0 });
+  return r;
+}

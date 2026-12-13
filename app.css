@@ -107,3 +107,11 @@ input,select{font:16px Inter,sans-serif;color:var(--ink);background:#08131c;bord
 #score.show{display:block}
 #draft{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(150px + var(--sb));padding:6px 14px;font-size:13px;display:none;white-space:nowrap}
 #draft.show{display:block}
+#turns{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(98px + var(--sb));display:none;flex-direction:column;align-items:center;gap:8px;z-index:3}
+#turns.show{display:flex}
+#tDist{padding:5px 14px;font-size:13px;font-weight:600}
+#tOpts{display:flex;gap:8px}
+.turn{display:grid;justify-items:center;gap:2px;min-width:96px;max-width:150px;padding:8px 10px;background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-radius:14px}
+.turn span{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:130px}
+.turn.on{background:var(--acc);border-color:var(--acc)}
+body.turning #demo,body.turning #draft{display:none!important}

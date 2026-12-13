@@ -109,6 +109,7 @@ export function buildStadium(world, r, google) {
   const [, bi] = r.nearest(F.c[0], F.c[1], 2000);
   for (let k = -60; k <= 60 && bi >= 0; k += 1) {
     const i = (bi + k + r.N) % r.N, p = r.pts[i], q = r.pts[(i + 1) % r.N], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+    if (Math.hypot(p[0] - F.c[0], p[1] - F.c[1]) > 260 || Math.hypot(q[0] - p[0], q[1] - p[1]) > 8) continue;
     for (const sd of [1, -1]) { if (rnd() < .45) continue; const off = 4.6 + rnd() * 1.6; fans.push({ x: p[0] - (q[1] - p[1]) / l * off * sd, z: p[1] + (q[0] - p[0]) / l * off * sd, yaw: Math.atan2(F.c[0] - p[0], F.c[1] - p[1]) + (rnd() - .5), road: true, gy: google ? null : r.h[i] + .2 }); }
   }
   const n = fans.length;

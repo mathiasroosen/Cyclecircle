@@ -43,6 +43,7 @@
 </section>
 <div id="street" class="glass"></div>
 <div id="score" class="glass"></div>
+<div id="turns"><div id="tDist" class="glass"></div><div id="tOpts"></div></div>
 <div id="draft" class="glass">In de wind van je voorganger · 30% minder luchtweerstand</div>
 
 <!-- Rechtsboven: helling + kaart + menu -->
@@ -102,6 +103,7 @@
 
     <div class="pane" id="tWereld">
       <div class="worlds" id="worlds"></div>
+      <label>Vertrekpunt bij vrij rijden<select id="iStart"><option value="0">Grote Markt</option><option value="1">Stayen</option><option value="2">Station</option><option value="3">Begijnhof</option><option value="4">Speelhof</option></select></label>
       <label>Google-sleutel (Map Tiles API, blijft alleen op dit toestel)
         <input id="iKey" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…"></label>
       <p class="small">De Google 3D-wereld toont Sint-Truiden zoals in Google Earth. Zonder sleutel kies je de eigen 3D-stad.</p>

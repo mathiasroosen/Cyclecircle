@@ -222,7 +222,8 @@ export function buildProcWorld(r) {
 /* ---------- echte stad ---------- */
 export function buildCity(r) {
   const w = clearWorld(); seed = 777;
-  const d = r.city, G = d.grid;
+  const d = r.city, G = d.grid, free = !!d.free;
+  if (free && !d.roads) d.roads = d.edges.map(e => ({ c: e.c, p: e.p.map(q => [q[0], q[1]]) }));
   // Bebouwing rasteren (4 m) voor bomen/lantaarns
   const built = new Set(), CB = 4;
   const pip = (x, z, p) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) { const a = p[i], b = p[j]; if ((a[1] > z) !== (b[1] > z) && x < (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
@@ -235,7 +236,7 @@ export function buildCity(r) {
 
   // Terrein, plat onder het parcours
   const H = G.h.slice(), fIn = Math.max(12, G.s * .8), fRamp = Math.max(28, G.s * 1.6);
-  for (let j = 0; j < G.nz; j++) for (let i = 0; i < G.nx; i++) {
+  if (!free) for (let j = 0; j < G.nz; j++) for (let i = 0; i < G.nx; i++) {
     const x = G.x0 + i * G.s, z = G.z0 + j * G.s; const [q, bi] = r.nearest(x, z, fIn + fRamp);
     if (bi >= 0) { const t = Math.min(1, Math.max(0, (q - fIn) / fRamp)); H[j * G.nx + i] = r.h[bi] - .35 + (H[j * G.nx + i] - r.h[bi] + .35) * t; }
   }
@@ -244,7 +245,7 @@ export function buildCity(r) {
     const i = Math.floor(fx), j = Math.floor(fz), a = fx - i, b = fz - j, v = (ii, jj) => H[jj * G.nx + ii];
     return (v(i, j) * (1 - a) + v(i + 1, j) * a) * (1 - b) + (v(i, j + 1) * (1 - a) + v(i + 1, j + 1) * a) * b;
   };
-  r.groundAt = (x, z) => { const [q, bi] = r.nearest(x, z, 6); return bi >= 0 && q < 5.5 ? r.h[bi] : th(x, z); };
+  r.groundAt = free ? th : (x, z) => { const [q, bi] = r.nearest(x, z, 6); return bi >= 0 && q < 5.5 ? r.h[bi] : th(x, z); };
   {
     const v = [], c = [], uv = [], idx = [];
     const g1 = new THREE.Color(0x4d7f35), g2 = new THREE.Color(0x76a04c), pave = new THREE.Color(0xa7a197), tmp = new THREE.Color();
@@ -270,7 +271,7 @@ export function buildCity(r) {
       const wd = W[rd.c] || 2, p = rd.p; if (p.length < 2) continue; let acc = 0;
       for (let i = 0; i < p.length; i++) {
         const a = p[Math.max(0, i - 1)], b = p[Math.min(p.length - 1, i + 1)], dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
-        const nx = -dz / l * wd, nz = dx / l * wd, y = th(p[i][0], p[i][1]) + .12;
+        const nx = -dz / l * wd, nz = dx / l * wd, y = th(p[i][0], p[i][1]) + (free ? .16 : .12);
         if (i) acc += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
         v.push(p[i][0] + nx, y, p[i][1] + nz, p[i][0] - nx, y, p[i][1] - nz); uv.push(0, acc / 6, wd / 3, acc / 6);
         if (i) idx.push(n - 2, n - 1, n, n - 1, n + 1, n); n += 2;
@@ -284,12 +285,13 @@ export function buildCity(r) {
   // Parcours + stoepen
   const urbanAt = (x, z) => { const ci = Math.floor(x / 20), cj = Math.floor(z / 20); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (urban.has((ci + a) + ',' + (cj + b))) return true; return false; };
   const raw = r.pts.map(p => urbanAt(p[0], p[1]) ? 1 : 0), um = raw.map((_, i) => { let m = 0; for (let k = -6; k <= 6; k++) m = Math.max(m, raw[(i + k + r.N) % r.N]); return m; });
-  w.add(ribbon(r, 3.6, .18, roadTex), sidewalks(r, 3.6, 2.2, .18, i => um[i] ? 2.2 : 0));
+  if (!free) w.add(ribbon(r, 3.6, .18, roadTex), sidewalks(r, 3.6, 2.2, .18, i => um[i] ? 2.2 : 0));
 
   // Gebouwen: gevels met ramen, schuine daken bij kleine panden
   {
-    const walls = { brick: { v: [], c: [], uv: [], idx: [], n: 0 }, plaster: { v: [], c: [], uv: [], idx: [], n: 0 } };
-    const roof = { v: [], c: [], uv: [], idx: [], n: 0 };
+    const buf = () => ({ v: [], c: [], uv: [], idx: [], n: 0 });
+    const chunks = new Map(), CS = 300; // gebouwen per vak van 300 m, zodat verre vakken niet getekend worden
+    const chunk = (x, z) => { const k = Math.floor(x / CS) + ',' + Math.floor(z / CS); if (!chunks.has(k)) chunks.set(k, { brick: buf(), plaster: buf(), roof: buf(), cx: (Math.floor(x / CS) + .5) * CS, cz: (Math.floor(z / CS) + .5) * CS }); return chunks.get(k); };
     const brickCols = [0xb4644a, 0xa85a42, 0xc07454, 0x9a5340, 0xb87a5c, 0x8f4e3c].map(h => new THREE.Color(h));
     const plasterCols = [0xefe9dc, 0xe4dccb, 0xd9d3c6, 0xf3efe6, 0xcfc6b3].map(h => new THREE.Color(h));
     const roofCols = [0x5b3a30, 0x3f4247, 0x6b3b2d, 0x34373c].map(h => new THREE.Color(h));
@@ -301,7 +303,8 @@ export function buildCity(r) {
       const big = /church|cathedral|chapel/.test(b.c);
       let h = b.h || (big ? 20 : (b.c === 'garage' || b.c === 'shed' || A < 25) ? 3 : 5.5 + rnd() * 5 + (A > 400 ? 3 : 0));
       const base = b.y - 1.5, top = b.y + h;
-      const useBrick = big ? false : rnd() < .62, W = useBrick ? walls.brick : walls.plaster;
+      const ch = chunk(p[0][0], p[0][1]), roof = ch.roof;
+      const useBrick = big ? false : rnd() < .62, W = useBrick ? ch.brick : ch.plaster;
       const wc = (useBrick ? brickCols : plasterCols)[Math.floor(rnd() * 6) % (useBrick ? 6 : 5)];
       for (let i = 0; i < p.length; i++) {
         const a = p[i], e = p[(i + 1) % p.length], L = Math.hypot(e[0] - a[0], e[1] - a[1]); if (L < .05) continue;
@@ -336,11 +339,16 @@ export function buildCity(r) {
       g.setAttribute('position', new THREE.Float32BufferAttribute(o.v, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(o.c, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(o.uv, 2)); g.setIndex(o.idx); g.computeVertexNormals();
       const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, map, side: THREE.DoubleSide })); m.castShadow = true; m.receiveShadow = true; return m;
     };
-    w.add(mk(walls.brick, brickTex), mk(walls.plaster, plasterTex), mk(roof, roofTex));
+    w.userData.chunks = [];
+    for (const c of chunks.values()) {
+      const g = new THREE.Group(); g.userData.c = [c.cx, c.cz];
+      for (const [o, map] of [[c.brick, brickTex], [c.plaster, plasterTex], [c.roof, roofTex]]) if (o.n) g.add(mk(o, map));
+      w.add(g); w.userData.chunks.push(g);
+    }
   }
   // Straatbomen en lantaarnpalen langs het parcours, plus bomen in open groen
   const trees = treeSet(9000), lp = lamps(1200);
-  for (let s = 0, k = 0; s < r.len; s += 16, k++) {
+  for (let s = 0, k = 0; !free && s < r.len; s += 16, k++) {
     const i = Math.floor(s / r.len * r.N), p = r.pts[i], q = r.pts[(i + 2) % r.N], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
     const nx = -(q[1] - p[1]) / l, nz = (q[0] - p[0]) / l;
     for (const side of [1, -1]) {
@@ -353,11 +361,14 @@ export function buildCity(r) {
   for (const l of (d.landuse || [])) {
     if (!/orchard|forest|park/.test(l.c)) continue;
     let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const q of l.p) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); z0 = Math.min(z0, q[1]); z1 = Math.max(z1, q[1]); }
-    const sp = l.c === 'orchard' ? 6 : 9, sc = l.c === 'orchard' ? .45 : .9; let k = 0;
-    for (let x = x0 + sp / 2; x < x1 && k < 250; x += sp) for (let z = z0 + sp / 2; z < z1 && k < 250; z += sp * (l.c === 'orchard' ? .7 : 1)) {
-      const jx = l.c === 'orchard' ? 0 : (rnd() - .5) * sp, jz = l.c === 'orchard' ? 0 : (rnd() - .5) * sp;
-      if (!pip(x + jx, z + jz, l.p) || isBuilt(x + jx, z + jz) || r.nearest(x + jx, z + jz, 12)[0] < 7) continue;
-      trees.add(x + jx, th(x + jx, z + jz), z + jz, sc * (.85 + rnd() * .3)); k++;
+    const sp = l.c === 'orchard' ? 6 : 9, sc = l.c === 'orchard' ? .45 : .9, cols = Math.max(1, Math.floor((x1 - x0) / sp)), rows = Math.max(1, Math.floor((z1 - z0) / (sp * .7)));
+    const want = Math.min(220, Math.ceil(cols * rows * .5)); let k = 0;
+    for (let t = 0; t < want * 3 && k < want; t++) {
+      // boomgaard: op rijen; bos/park: verspreid
+      const x = l.c === 'orchard' ? x0 + (Math.floor(rnd() * cols) + .5) * sp : x0 + rnd() * (x1 - x0);
+      const z = l.c === 'orchard' ? z0 + (Math.floor(rnd() * rows) + .5) * sp * .7 : z0 + rnd() * (z1 - z0);
+      if (!pip(x, z, l.p) || isBuilt(x, z) || r.nearest(x, z, 12)[0] < 7) continue;
+      trees.add(x, th(x, z), z, sc * (.85 + rnd() * .3)); k++;
     }
   }
   for (let t = 0; t < 30000 && trees.meshes[0].count < 2600; t++) {
@@ -434,4 +445,10 @@ export function animRider(rider, phase, wheelTurn) {
     place(L.thigh, hip, knee, 1); place(L.shin, knee, foot, 1);
     L.foot.position.set(foot.x, foot.y - .03, foot.z + .04);
   }
+}
+
+// Verre gebouwvakken verbergen (scheelt veel rekenwerk op een tablet)
+export function cullChunks(p, far = 1100) {
+  const ch = world.userData.chunks; if (!ch) return;
+  for (const g of ch) g.visible = Math.hypot(g.userData.c[0] - p.x, g.userData.c[1] - p.z) < far;
 }
