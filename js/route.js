@@ -12,6 +12,7 @@ export function noise2(x, z, amp) {
   return h;
 }
 
+export function finishRoute(r) { return finish(r); }
 function finish(r) {
   const N = r.pts.length; r.N = N;
   r.s = [0];

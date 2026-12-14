@@ -408,3 +408,17 @@ body.ready #demo{animation:none}
   body:has(#score.show) #seg{top:calc(66px + var(--st))}
   #demo{bottom:calc(92px + var(--sb))}
 }
+
+/* routebouwer en klimkaarten */
+.hw.wide,.place.wide{grid-column:1/-1}
+.hw .seg.wrap,.place .seg.wrap{flex-wrap:wrap}
+.hw .seg.wrap button,.place .seg.wrap button{flex:1 1 auto;min-width:86px}
+.seg button.act{color:#fff;background:rgba(255,255,255,.14)}
+#rbDlg{width:min(900px,96vw)}
+.rb{display:grid;gap:10px}
+#rbCv{width:100%;height:min(220px,38vh);border-radius:14px;background:rgba(0,0,0,.3);touch-action:none;cursor:crosshair}
+.rb .gen{align-items:center}.rb .gen span{color:var(--dim);font-size:13px}.rb .gen button{flex:1 1 120px}
+.rb .chks{display:grid;align-content:end;gap:4px}
+.rb input[type=range]{width:100%}
+.rb .steep{color:#ff8a8a}
+#rbDlg header .row{flex-wrap:nowrap;margin:0}#rbDlg header .row button{min-height:40px;padding:0 14px;white-space:nowrap;flex:0 0 auto}

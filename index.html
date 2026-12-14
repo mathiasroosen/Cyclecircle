@@ -219,6 +219,19 @@
   </div>
 </dialog>
 
+<dialog id="rbDlg"><div class="dlg"><header><h2>Routebouwer</h2><div class="row"><button id="rbClose">Sluiten</button><button class="pri" id="rbRide">Bewaren en rijden</button></div></header>
+  <div class="rb">
+    <div class="grid2"><label>Naam<input id="rbName" maxlength="40" autocomplete="off"></label><label>Begin van<select id="rbFrom"></select></label></div>
+    <p class="small">Teken het hoogteprofiel met je vinger. Kleuren: geel vlak, oranje 5 tot 7%, rood steiler.</p>
+    <canvas id="rbCv"></canvas>
+    <p id="rbStats" class="small"></p>
+    <div class="grid2"><label>Lengte <b id="rbLenV"></b><input type="range" id="rbLen" min="0.5" max="60" step="0.5"></label><label>Hoogteverschil <b id="rbTopV"></b><input type="range" id="rbTop" min="10" max="2200" step="10"></label></div>
+    <div class="grid2"><label>Starthoogte (m)<input type="number" id="rbH0" inputmode="numeric"></label><div class="chks"><label class="chk"><input type="checkbox" id="rbBends"> Bochtige bergweg</label><label class="chk"><input type="checkbox" id="rbCob"> Kasseien op de klim</label></div></div>
+    <div class="row gen"><span>Verzin er een:</span><button data-gen="col">Lange col</button><button data-gen="muur">Steile muur</button><button data-gen="glooiend">Glooiend</button><button data-gen="bergrit">Bergrit, 3 cols</button></div>
+    <div class="row"><button id="rbSmooth">Glad maken (max 20%)</button><button id="rbGpx">GPX-bestand laden</button><input type="file" id="rbFile" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden></div>
+    <p class="small">Een GPX haal je bij Strava, Komoot, climbfinder.com of cyclingcols.com. Cyclecircle gebruikt het hoogteprofiel en tekent zelf de weg en het landschap.</p>
+    <div class="row"><button id="rbDel" class="ghost">Verwijderen</button><button id="rbSave">Alleen bewaren</button></div>
+  </div></div></dialog>
 <dialog id="sumDlg"><div class="dlg"><header><h2>Je rit</h2><div class="row"><button id="sumFit">FIT voor Strava</button><button class="pri" id="sumClose">Sluiten</button></div></header><div id="sumBody" class="sum"></div></div></dialog>
 <dialog id="plDlg"><div class="dlg"><header><h2>Playlists</h2><button id="plClose">Sluiten</button></header><div id="plList" class="pls"></div></div></dialog>
 

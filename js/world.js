@@ -327,25 +327,31 @@ function lamps(max) {
 /* ---------- verzonnen wereld ---------- */
 export function buildProcWorld(r) {
   const w = clearWorld(); seed = 12345;
-  const ext = aMax(r.pts.map(p => Math.max(Math.abs(p[0]), Math.abs(p[1])))) * 2 + 1800, seg = 200;
+  const ext = aMax(r.pts.map(p => Math.max(Math.abs(p[0]), Math.abs(p[1])))) * 2 + 1800, seg = r.terrain ? Math.round(Math.min(380, Math.max(200, ext / 28))) : 200;
   const tg = new THREE.PlaneGeometry(ext, ext, seg, seg); tg.rotateX(-Math.PI / 2);
   const pos = tg.attributes.position, col = [], uv = tg.attributes.uv;
   const cA = new THREE.Color(0x4f8a35), cB = new THREE.Color(0x86a952), cC = new THREE.Color(0x3a6e2e), tmp = new THREE.Color();
-  const hAt = (x, z) => { let y = noise2(x, z, r.amp) * r.k; const [d, bi] = r.nearest(x, z, 120); if (bi >= 0) { const t = Math.min(1, Math.max(0, (d - 9) / 90)); y = r.h[bi] - .3 + (y - r.h[bi] + .3) * t * t * (3 - 2 * t); } return y; };
+  const base = r.terrain || ((x, z) => noise2(x, z, r.amp) * r.k), sink = r.terrain ? .7 : .3;
+  const hAt = (x, z) => { let y = base(x, z); const [d, bi] = r.nearest(x, z, 120); if (bi >= 0) { const t = Math.min(1, Math.max(0, (d - 9) / 90)); y = r.h[bi] - sink + (y - r.h[bi] + sink) * t * t * (3 - 2 * t); } return y; };
+  const cMd = new THREE.Color(0x9fae6a), cRk = new THREE.Color(0x8a8378), cSn = new THREE.Color(0xf2f5f7);
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i), y = hAt(x, z); pos.setY(i, y); uv.setXY(i, x / 6, z / 6);
     const t = Math.min(1, Math.max(0, (y - r.base) / 40)); tmp.copy(cA).lerp(cB, t).lerp(cC, (Math.sin(x * .01) * Math.cos(z * .013) + 1) * .25);
+    if (r.alpine) { const v = Math.sin(x * .013 + z * .007) * 60; if (y > 1750 + v) tmp.lerp(cMd, Math.min(1, (y - 1750 - v) / 250)); if (y > 2150 + v) tmp.lerp(cRk, Math.min(1, (y - 2150 - v) / 300)); if (y > 2700 + v) tmp.lerp(cSn, Math.min(1, (y - 2700 - v) / 200)); }
     col.push(tmp.r, tmp.g, tmp.b);
   }
   tg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); tg.computeVertexNormals();
   const ground = new THREE.Mesh(tg, new THREE.MeshLambertMaterial({ vertexColors: true, map: groundTex })); ground.receiveShadow = true; w.add(ground);
-  w.add(ribbon(r, 3.6, .1, roadTex));
-  const trees = treeSet(2200);
-  for (let n = 0; n < 9000 && trees.meshes[0].count < 2200; n++) {
+  if (r.cobAB) { const [a, b] = r.cobAB; w.add(ribbon(r, 3.6, .1, roadTex, 12, 0, a)); w.add(ribbon(r, 3.6, .14, cobTex, 1.9, a, b)); w.add(ribbon(r, 3.6, .1, roadTex, 12, b, r.N)); }
+  else w.add(ribbon(r, 3.6, .1, roadTex));
+  const TN = r.treeN || 2200, trees = treeSet(TN);
+  for (let n = 0; n < TN * 4 && trees.meshes[0].count < TN; n++) {
     const bi = Math.floor(rnd() * r.N), p = r.pts[bi], off = 9 + Math.pow(rnd(), 1.5) * 300, ang = rnd() * 6.283;
     const x = p[0] + Math.cos(ang) * off, z = p[1] + Math.sin(ang) * off; const [d] = r.nearest(x, z, 60); if (d < 8) continue;
-    trees.add(x, hAt(x, z), z, .7 + rnd() * .7);
+    const y = hAt(x, z); if (r.alpine && y > 2000 + rnd() * 250) continue;
+    trees.add(x, y, z, .7 + rnd() * .7);
   }
+  if (r.kom) w.add(...banners(r));
   w.add(...trees.meshes);
   // kilometerpaaltjes
   const postG = new THREE.BoxGeometry(.25, 1.2, .12), postM = new THREE.MeshLambertMaterial({ color: 0xffffff });
@@ -355,11 +361,29 @@ export function buildProcWorld(r) {
   }
   // bergen in de verte
   const mts = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 6), new THREE.MeshLambertMaterial({ color: 0x8aa0ad, flatShading: true }), 40);
-  const M = new THREE.Matrix4();
-  for (let i = 0; i < 40; i++) { const a = i / 40 * 6.283 + rnd() * .1, rr = ext / 2 + 200 + rnd() * 300, hg = 150 + rnd() * 260, wd = 260 + rnd() * 240; M.makeScale(wd, hg, wd); M.setPosition(Math.cos(a) * rr, r.base + hg / 2 - 20, Math.sin(a) * rr); mts.setMatrixAt(i, M); }
+  const M = new THREE.Matrix4(), rel = r.terrain ? aMax(r.h) - r.base : 0;
+  for (let i = 0; i < 40; i++) { const a = i / 40 * 6.283 + rnd() * .1, rr = ext / 2 + 200 + rnd() * 300, hg = (150 + rnd() * 260) * (1 + rel / 400), wd = (260 + rnd() * 240) * (1 + rel / 900); M.makeScale(wd, hg, wd); M.setPosition(Math.cos(a) * rr, r.base + hg / 2 - 20, Math.sin(a) * rr); mts.setMatrixAt(i, M); }
   w.add(mts);
   scene.fog.near = 220; scene.fog.far = 1600;
   r.groundAt = hAt;
+}
+
+// spandoeken over de weg aan de voet en op de top van een klim
+function banners(r) {
+  const out = [], mk = (d, text, col) => {
+    const i = Math.min(r.N - 1, Math.max(0, Math.round(d / r.len * r.N))), p = r.pts[i], q = r.pts[(i + 2) % r.N], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+    const nx = -(q[1] - p[1]) / l, nz = (q[0] - p[0]) / l, y = r.h[i], g = new THREE.Group();
+    const postM = new THREE.MeshLambertMaterial({ color: 0x22282e }), postG = new THREE.CylinderGeometry(.12, .12, 6.2, 8);
+    for (const sd of [-1, 1]) { const m = new THREE.Mesh(postG, postM); m.position.set(nx * 4.8 * sd, 3.1, nz * 4.8 * sd); m.castShadow = true; g.add(m); }
+    const c = document.createElement('canvas'); c.width = 1024; c.height = 128; const x = c.getContext('2d');
+    x.fillStyle = col; x.fillRect(0, 0, 1024, 128); x.fillStyle = '#fff'; x.font = '800 italic 78px "Barlow Condensed",Inter,sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, 512, 68);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    const b = new THREE.Mesh(new THREE.PlaneGeometry(9.8, 1.25), new THREE.MeshBasicMaterial({ map: t, side: THREE.DoubleSide })); b.position.y = 5.5; b.rotation.y = Math.atan2(nz, -nx); g.add(b);
+    g.position.set(p[0], y, p[1]); return g;
+  };
+  out.push(mk(r.start + r.kom.a, 'START KLIM · ' + r.name.toUpperCase(), '#0b1620'));
+  out.push(mk(r.start + r.kom.b, 'TOP · ' + Math.round(r.kom.top) + ' M', '#ef3b4f'));
+  return out;
 }
 
 /* ---------- echte stad ---------- */

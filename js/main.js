@@ -4,6 +4,8 @@ import { $, fmt, log, toast, setChip, store, live, cfg, estPower } from './state
 import { bt, connectBike, connectHR, sendGrade, demoTick, setDemoTarget } from './ble.js';
 import { ROUTES, procRoute, cityRoute, netRoute, at, gradeAt, idxAt } from './route.js';
 import { FreeRide } from './free.js';
+import { CLIMBS, CLIMB_ID, MY_ID, myRoutes, routeDef, climbRoute, profileStats } from './climbs.js';
+import { openBuilder, initBuilder } from './builder.js';
 import { say, kmTxt, dutchVoices, whenVoices, setVoice, currentVoice } from './voice.js';
 import { amb, setAmbience, applyAmbience, rememberFog, updateAmbience, setWxOrigin } from './weather.js';
 import { startOrtho, updateOrtho, stopOrtho, orthoCredit } from './ortho.js';
@@ -47,7 +49,7 @@ const WORLDS = [
 ];
 
 // per plaats één kaart, met de keuze eigen 3D of Google 3D
-const PLACES = [
+const BASE_PLACES = [
   { n: 'Sint-Truiden', d: 'Stadslus van 7 km langs Stayen', o: [[3, 'Eigen 3D'], [4, 'Google 3D']] },
   { n: 'Haspengouw', d: '45 km door Borgloon, Heers en Gingelom', o: [[5, 'Eigen 3D'], [6, 'Google 3D']] },
   { n: 'Tongeren', d: '50 km via Borgloon naar de Basiliek', o: [[9, 'Eigen 3D'], [10, 'Google 3D']] },
@@ -56,6 +58,24 @@ const PLACES = [
   { n: 'Vrij rijden', d: 'Kies zelf je afslagen in Sint-Truiden', o: [[7, 'Eigen 3D'], [8, 'Google 3D']] },
   { n: 'Oefenparcours', d: 'Verzonnen lussen, laden meteen', o: ROUTES.map((r, i) => [i, r.name]) },
 ];
+function places() {
+  const ci = cfg.route - CLIMB_ID, c = ci >= 0 && ci < CLIMBS.length ? CLIMBS[ci] : null;
+  const my = myRoutes(), mine = my.find(r => r.id === cfg.route);
+  let md = 'Teken zelf een profiel, verzin er een of laad een GPX van een echte klim';
+  if (mine) { const st = profileStats(mine.L, mine.hs); md = fmt(mine.L / 1000, 1) + ' km · ' + Math.round(st.up) + ' hm · max ' + Math.round(st.max) + '%'; }
+  return [...BASE_PLACES.slice(0, 5),
+    { n: 'Bekende klimmen', wide: true, bg: 'linear-gradient(135deg,#3b4652,#6d7f8f 55%,#e9eef2)', d: c ? c.n + ' vanuit ' + c.from + ' · ' + fmt(c.L / 1000, 1) + ' km · ' + c.up + ' hm · gemiddeld ' + fmt(c.up / c.L * 100, 1) + '%' : 'Alpen, Pyreneeën, Giro en de Vlaamse en Waalse muren, als klim met afdaling', o: CLIMBS.map((c, i) => [CLIMB_ID + i, c.k]) },
+    { n: 'Mijn routes', wide: true, bg: 'linear-gradient(135deg,#40205a,#8a3f8f 55%,#ff9f5a)', d: md, o: my.map(r => [r.id, r.name]), act: [['new', '+ Nieuwe route'], ...(mine ? [['edit', 'Bewerken']] : [])] },
+    ...BASE_PLACES.slice(5)];
+}
+function placeCard(pl, cls, bg) {
+  const on = pl.o.some(o => o[0] === cfg.route);
+  return `<div class="${cls}${on ? ' on' : ''}${pl.wide ? ' wide' : ''}"${bg ? ` style="--bg:${bg}"` : ''}><b>${esc(pl.n)}</b><span>${esc(pl.d)}</span><div class="seg${pl.o.length + (pl.act || []).length > 3 ? ' wrap' : ''}">${pl.o.map(([id, l]) => `<button data-id="${id}"${id === cfg.route ? ' class="on" aria-pressed="true"' : ''}>${esc(l)}</button>`).join('')}${(pl.act || []).map(([a, l]) => `<button data-act="${a}" class="act">${l}</button>`).join('')}</div></div>`;
+}
+function builderAct(a, after) {
+  openBuilder(a === 'edit' ? cfg.route : null, async id => { if (id == null) { after(); return; } setRiding(false); await setWorld(id); after(); });
+}
+
 
 let route = null, dist = 0, speed = 0, pedal = 0, camYaw = null, riding = false, elapsed = 0, rideStart = 0, climb = 0, lastY = null;
 let energy = 0, gOff = null, gOffT = 0, gStartT = 0, free = null;
@@ -145,6 +165,10 @@ async function setWorld(id) {
         route = cityRoute(d); buildCity(route); buildStadium(W.world, route, false); photo(route, d);
       }
       $('credit').textContent = wd.google ? 'Google' : d.credit + (cfg.photo ? (d.ortho === 'ign' ? ' · Orthophoto © IGN' : ' · Luchtfoto © Digitaal Vlaanderen') : '');
+    } else if (id >= CLIMB_ID) {
+      const def = routeDef(id); if (!def) throw new Error('route bestaat niet meer');
+      showLoad('Klim opbouwen…'); await tick();
+      route = climbRoute(def); buildProcWorld(route); $('credit').textContent = def.climb ? 'Profiel: benadering van ' + def.n : '';
     } else {
       showLoad('Parcours opbouwen…'); await tick();
       route = procRoute(id); buildProcWorld(route); buildStadium(W.world, route, false); $('credit').textContent = '';
@@ -392,16 +416,16 @@ const homeOpen = () => $('home').classList.contains('show');
 let homeMode = store.get('homeMode', 'vrij');
 const WBG = w => w.google ? 'linear-gradient(135deg,#0f5960,#1f8a7a 60%,#7cc4a0)' : w.free ? 'linear-gradient(135deg,#123a6b,#2a6fc0 60%,#62b0e8)' : /Haspengouw/.test(w.name) ? 'linear-gradient(135deg,#2f5d22,#5f9a3a 55%,#f3c6d6)' : /Tongeren/.test(w.name) ? 'linear-gradient(135deg,#5a4320,#a8823e 60%,#e8cf8a)' : w.file ? 'linear-gradient(135deg,#5a2618,#b4644a 55%,#ffd400)' : 'linear-gradient(135deg,#2c2450,#5c4aa0 60%,#a89be0)';
 function renderHome() {
-  $('hWorlds').innerHTML = PLACES.map(pl => { const sel = pl.o.find(o => o[0] === cfg.route), w0 = WORLDS.find(w => w.id === (sel || pl.o[0])[0]) || {};
-    return `<div class="hw${sel ? ' on' : ''}" style="--bg:${WBG(w0)}"><b>${pl.n}</b><span>${pl.d}</span><div class="seg">${pl.o.map(([id, l]) => `<button data-id="${id}"${id === cfg.route ? ' class="on"' : ''}>${l}</button>`).join('')}</div></div>`; }).join('');
-  $('hWorlds').querySelectorAll('.seg button').forEach(b => b.onclick = () => { const id = +b.dataset.id; if (id !== cfg.route) setWorld(id).then(renderHome); else renderHome(); });
+  $('hWorlds').innerHTML = places().map(pl => { const sel = pl.o.find(o => o[0] === cfg.route), w0 = WORLDS.find(w => w.id === ((sel || pl.o[0]) || [])[0]) || {};
+    return placeCard(pl, 'hw', pl.bg || WBG(w0)); }).join('');
+  $('hWorlds').querySelectorAll('.seg button').forEach(b => b.onclick = () => { if (b.dataset.act) return builderAct(b.dataset.act, renderHome); const id = +b.dataset.id; if (id !== cfg.route) setWorld(id).then(renderHome); else renderHome(); });
   const wd = WORLDS.find(w => w.id === cfg.route) || {};
   $('hStartL').style.display = wd.free ? '' : 'none';
   document.querySelectorAll('.seg3 button').forEach(b => b.classList.toggle('on', b.dataset.m === homeMode));
   $('hoTraining').classList.toggle('show', homeMode === 'training'); $('hoRace').classList.toggle('show', homeMode === 'race');
   const wx = { zon: 'zonnig', bewolkt: 'bewolkt', regen: 'regen', buiten: 'echt weer' }[$('hWx').value], tm = $('hTime').value;
   const what = homeMode === 'training' ? ($('hWo').selectedOptions[0] || {}).textContent : homeMode === 'race' ? 'wedstrijd van ' + $('hRaceKm').value + ' km' : wd.free ? 'vrij rondrijden' : 'vrij fietsen';
-  $('hSum').textContent = (wd.name || '') + ' · ' + what + ' · ' + (tm === 'klok' ? 'echte tijd' : tm) + ', ' + wx;
+  $('hSum').textContent = (wd.name || (route && route.name) || '') + ' · ' + what + ' · ' + (tm === 'klok' ? 'echte tijd' : tm) + ', ' + wx;
 }
 function syncHome() {
   for (const [a, b] of [['sBike', 'hBike'], ['sHr', 'hHr']]) { const src = $(a), dst = $(b); dst.className = 'hSt ' + (src.classList.contains('on') ? 'on' : src.classList.contains('wait') ? 'wait' : ''); dst.querySelector('span').textContent = src.querySelector('span').textContent; }
@@ -645,9 +669,10 @@ $('cDemo').onclick = () => { live.demo = true; live.src = 'demo'; $('demo').clas
 $('dMinus').onclick = () => setDemoTarget(-20);
 $('dPlus').onclick = () => setDemoTarget(20);
 
+initBuilder();
 function renderWorlds() {
-  $('worlds').innerHTML = PLACES.map(pl => `<div class="place${pl.o.some(o => o[0] === cfg.route) ? ' on' : ''}"><b>${pl.n}</b><span>${pl.d}</span><div class="seg">${pl.o.map(([id, l]) => `<button data-id="${id}"${id === cfg.route ? ' class="on" aria-pressed="true"' : ''}>${l}</button>`).join('')}</div></div>`).join('');
-  $('worlds').querySelectorAll('.seg button').forEach(b => b.onclick = () => { $('dlg').close(); setRiding(false); setWorld(+b.dataset.id); });
+  $('worlds').innerHTML = places().map(pl => placeCard(pl, 'place')).join('');
+  $('worlds').querySelectorAll('.seg button').forEach(b => b.onclick = () => { if (b.dataset.act) { $('dlg').close(); return builderAct(b.dataset.act, renderWorlds); } $('dlg').close(); setRiding(false); setWorld(+b.dataset.id); });
 }
 $('iStart').value = store.get('start', 0); $('iStart').onchange = e => { store.set('start', +e.target.value); if (free) { $('dlg').close(); setRiding(false); setWorld(cfg.route); } };
 $('iKey').value = cfg.gkey; $('iKey').onchange = e => { cfg.gkey = e.target.value.trim(); store.set('gkey', cfg.gkey); };
