@@ -6,7 +6,7 @@ import { scene, renderer, sky, skyMat, hemi, sun, SUN_DIR, facadeMats, glowMat, 
 export const amb = { time: store.get('ambTime', 'dag'), wx: store.get('ambWx', 'zon'), now: { t: 'dag', w: 'zon' }, real: null };
 
 const TIMES = {
-  dag: { top: 0x2f7fd0, mid: 0x8ec3ea, hor: 0xcfe3ee, sun: [.45, .55, .7], sc: 0xfff0dc, si: 2.6, hs: 0xdcecff, hg: 0x5d6b45, hi: 1.6, exp: 1.05, win: 0, lamp: false, stars: false, head: 0 },
+  dag: { top: 0x3f7fc4, mid: 0x9bc3e2, hor: 0xd6e4ec, sun: [.45, .55, .7], sc: 0xfff0dc, si: 2.6, hs: 0xdcecff, hg: 0x5d6b45, hi: 1.6, exp: 1.12, win: 0, lamp: false, stars: false, head: 0 },
   avond: { top: 0x2c4f96, mid: 0xd99a72, hor: 0xf5bd8a, sun: [.75, .13, .65], sc: 0xffa860, si: 2.1, hs: 0xffd0a8, hg: 0x4a3e30, hi: .95, exp: .95, win: .55, lamp: true, stars: false, head: .6 },
   nacht: { top: 0x02050d, mid: 0x08122a, hor: 0x16213a, sun: [-.35, .6, .45], sc: 0x9fb4ff, si: .28, hs: 0x5a78b8, hg: 0x0d1015, hi: .32, exp: .9, win: 1, lamp: true, stars: true, head: 1 },
 };
