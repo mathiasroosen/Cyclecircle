@@ -20,6 +20,8 @@ export function makeSegments(r) {
     if (end - len < 50) continue;
     segs.push({ kind: 'sprint', name: 'Sprint ' + w.n, a: end - len, b: end });
   }
+  // de hele klim van een klimroute (bergprijs)
+  if (r.kom) { segs.push({ kind: 'klim', name: r.name, a: r.kom.a, b: r.kom.b, gain: r.kom.top }); return segs.filter(s => s.kind === 'klim' || s.b < r.kom.a || s.a > r.kom.b); }
   // steilste klim van ongeveer 1,2 km
   const step = Math.max(1, Math.round(20 / (L / r.N)));
   let best = { g: 0 };
