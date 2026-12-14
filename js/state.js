@@ -38,7 +38,7 @@ export const store = {
 export const live = { power: 0, cadence: 0, hr: 0, src: '', powerAt: 0, cadAt: 0, hrAt: 0, hasPower: false, demo: false };
 
 // Mapillary client token (publiek bedoeld, alleen lezen)
-const MLY_TOKEN = '';
+const MLY_TOKEN = 'MLY|30546098788310060|052677a8d2550643412df88677689194';
 
 // Instellingen
 export const cfg = {
