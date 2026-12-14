@@ -107,7 +107,7 @@ def house():
 house()
 
 # Winkelpuien: 4 panden, 12,8 m breed, 3,2 m hoog
-SIGNS = [(.12, .37, .66), (.72, .16, .18), (.18, .48, .27), (.89, .69, .13), (.17, .17, .17), (.48, .24, .56), (.83, .4, .16), (.06, .54, .54)]
+SIGNS = [(.13, .21, .31), (.35, .12, .13), (.14, .22, .17), (.23, .23, .23), (.1, .1, .1), (.29, .23, .16), (.42, .42, .4), (.17, .29, .29)]  # ingetogen uithangborden
 def shop(lit=False):
     h, w = 256, 1024; A = np.ones((h, w, 3), np.float32) * .9; M = np.zeros((h, w), np.float32); H = noise(h, w, 1, .6); bw = w // 4
     for i in range(4):
@@ -115,13 +115,18 @@ def shop(lit=False):
         pc = [(.9, .88, .84), (.3, .31, .33), (.62, .6, .57), (.16, .2, .25)][i % 4]
         rect(A, M, H, o, 0, o + bw, h, pc, 0, 0)
         rect(A, M, H, o + 8, h * .05, o + bw - 8, h * .2, c, 0, 2)
-        for k in range(6): rect(A, M, H, o + 30 + k * 30, h * .1, o + 50 + k * 30, h * .15, (.97, .97, .95), 0, 2.5)
+        # letters: onregelmatige blokjes in crème of goud, van ver leesbaar als een naam
+        lc = (.95, .92, .84) if i % 2 else (.86, .73, .4); n = 6 + int(R.random() * 5); lw = (bw * .62) / n; px = o + bw * .19
+        for k in range(n):
+            if R.random() < .12: px += lw; continue
+            tall = R.random() < .25
+            rect(A, M, H, px + lw * .12, h * (.085 if tall else .1), px + lw * .84, h * .165, lc, 0, 2.5); px += lw
         gx0, gy0, gx1, gy1 = o + 16, h * .27, o + bw - 16, h * .93
         glass(A, M, H, gx0, gy0, gx1, gy1, (3, 1), frame=(.22, .23, .25), fw=6)
         # etalage: wat vormen achter het glas
         for k in range(5):
             x = gx0 + 20 + k * (gx1 - gx0 - 40) / 5; hh = 20 + R.random() * 50
-            rect(A, M, H, x, gy1 - 12 - hh, x + 22, gy1 - 12, np.array(SIGNS[(k + i) % 8]) * .7 + .1, 0, None)
+            rect(A, M, H, x, gy1 - 12 - hh, x + 22, gy1 - 12, np.array(SIGNS[(k + i) % 8]) * .35 + R.random() * .25 + .12, 0, None)
         rect(A, M, H, o + bw * .62, gy0, o + bw * .62 + 6, gy1, (.22, .23, .25), 0, -1)
         # luifel-schaduw
         A[int(h * .21):int(h * .27), o:o + bw] *= .55
