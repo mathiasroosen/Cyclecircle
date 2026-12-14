@@ -41,6 +41,8 @@ export const live = { power: 0, cadence: 0, hr: 0, src: '', powerAt: 0, cadAt: 0
 const MLY_TOKEN = 'MLY|30546098788310060|052677a8d2550643412df88677689194';
 
 // Instellingen
+export const SP_CLIENT = 'e0920df9d4df45c68157dc4fe900e7be';
+
 export const cfg = {
   weight: store.get('weight', 76),      // renner (kg)
   ftp: store.get('ftp', 200),           // functioneel drempelvermogen (W)
@@ -57,7 +59,8 @@ export const cfg = {
   facades: store.get('facades', true),
   mobj: store.get('mobj', true),        // echte straatobjecten (Mapillary-kaartdata)  // echte gevelfoto's (Mapillary) op de eigen 3D-stad
   mly: store.get('mly', '') || MLY_TOKEN,
-  spClient: store.get('spClient', ''),
+  // Client ID van Mathias' eigen Spotify developer-app (redirect = Pages-URL); een Client ID is geen geheim (PKCE)
+  spClient: store.get('spClient', '') || SP_CLIENT,
 };
 
 export function estPower(cad) {

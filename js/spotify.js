@@ -1,5 +1,5 @@
 // Spotify: huidig nummer, bediening en playlists (Web API, PKCE, Premium nodig)
-import { $, log, toast, store, cfg } from './state.js';
+import { $, log, toast, store, cfg, SP_CLIENT } from './state.js';
 
 const SCOPES = 'user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private playlist-read-collaborative';
 const redirect = () => location.origin + location.pathname;
@@ -9,7 +9,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 let tok = store.get('spTok', null); // {access, refresh, exp}
 
 export async function spLogin() {
-  const inp = document.getElementById('iSp'); if (inp) { cfg.spClient = inp.value.trim(); localStorage.setItem('cc_spClient', JSON.stringify(cfg.spClient)); }
+  const inp = document.getElementById('iSp'); if (inp) { cfg.spClient = inp.value.trim() || SP_CLIENT; localStorage.setItem('cc_spClient', JSON.stringify(cfg.spClient)); }
   const msg = document.getElementById('spMsg');
   const fail = t => { if (msg) { msg.textContent = t; msg.classList.add('show'); } toast(t, 7000); if (inp) inp.focus(); };
   if (!cfg.spClient) return fail('Vul eerst je Spotify Client ID in. Die maak je gratis aan op developer.spotify.com: Dashboard, Create app, vul de Redirect URI hieronder in en kies Web API. Kopieer daarna de Client ID hierboven.');
