@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { world, sun, hemi } from './world.js';
 import { log } from './state.js';
+import { kindOf, buildObjects, disposeObjects } from './mlyobjects.js';
 
 const API = 'https://graph.mapillary.com/images';
 const FIELDS = 'id,computed_geometry,geometry,computed_rotation,computed_compass_angle,compass_angle,camera_type,camera_parameters,captured_at,exif_orientation,thumb_1024_url,thumb_2048_url,width,height';
@@ -59,7 +60,7 @@ function compassM(deg) {
 
 export function startMly(r, d, token, opt = {}) {
   stopMly();
-  if (!token || !r.walls || !r.walls.length) return null;
+  if (!token || !r.walls || (!r.walls.length && !opt.objects)) return null;
   const o = d.o || [50.8166, 5.1866], KX = 111320 * Math.cos(o[0] * Math.PI / 180);
   const toLocal = (lon, lat) => [(lon - o[1]) * KX, -(lat - o[0]) * KZ];
   const toLL = (x, z) => [x / KX + o[1], -z / KZ + o[0]];
@@ -69,10 +70,15 @@ export function startMly(r, d, token, opt = {}) {
     const k = Math.floor((w.a[0] + w.e[0]) / 2 / CELL) + ',' + Math.floor((w.a[1] + w.e[1]) / 2 / CELL);
     if (!cells.has(k)) cells.set(k, { k, walls: [], state: 0, imgs: null, group: null, tex: [] }); cells.get(k).walls.push(w);
   }
+  // ook vakken langs de route zonder gevels (borden en palen buiten de bebouwing)
+  if (opt.objects && r.pts) for (let i = 0; i < r.pts.length; i += 5) {
+    const k = Math.floor(r.pts[i][0] / CELL) + ',' + Math.floor(r.pts[i][1] / CELL);
+    if (!cells.has(k)) cells.set(k, { k, walls: [], state: 0, imgs: null, group: null, tex: [] });
+  }
   for (const c of cells.values()) { const [i, j] = c.k.split(',').map(Number); c.cx = (i + .5) * CELL; c.cz = (j + .5) * CELL; }
   const group = new THREE.Group(); world.add(group);
   const loader = new THREE.TextureLoader(); loader.setCrossOrigin('anonymous');
-  S = { r, token, toLocal, toLL, cells, group, loader, alive: true, lastT: 0, busy: 0, fails: 0, ok: 0, shown: 0, onFail: opt.onFail, radius: opt.radius || 200, maxTex: opt.maxTex || 30, nTex: 0, pano: opt.pano !== false };
+  S = { r, token, toLocal, toLL, cells, group, loader, alive: true, lastT: 0, busy: 0, fails: 0, ok: 0, shown: 0, onFail: opt.onFail, radius: opt.radius || 200, objects: !!opt.objects, facades: opt.facades !== false, maxTex: opt.maxTex || 30, nTex: 0, pano: opt.pano !== false };
   log('Gevelfoto\'s: ' + r.walls.length + ' straatgevels in ' + cells.size + ' vakken');
   return S;
 }
@@ -80,16 +86,36 @@ export function startMly(r, d, token, opt = {}) {
 async function fetchCell(s, c) {
   c.state = 1; s.busy++;
   const pad = 30, [w, n] = s.toLL(c.cx - CELL / 2 - pad, c.cz - CELL / 2 - pad), [e, so] = s.toLL(c.cx + CELL / 2 + pad, c.cz + CELL / 2 + pad);
-  const url = `${API}?access_token=${encodeURIComponent(s.token)}&fields=${FIELDS}&bbox=${w.toFixed(6)},${so.toFixed(6)},${e.toFixed(6)},${n.toFixed(6)}&limit=800`;
+  const bb = `${w.toFixed(6)},${so.toFixed(6)},${e.toFixed(6)},${n.toFixed(6)}`;
+  const url = s.facades && c.walls.length ? `${API}?access_token=${encodeURIComponent(s.token)}&fields=${FIELDS}&bbox=${bb}&limit=800` : null;
   try {
-    const res = await fetch(url); if (!res.ok) throw new Error('HTTP ' + res.status);
-    const js = await res.json(); if (!s.alive) return;
-    c.imgs = (js.data || []).map(im => prepImage(s, im)).filter(Boolean); c.state = 2; s.ok++;
+    let js = { data: [] };
+    if (url) { const res = await fetch(url); if (!res.ok) throw new Error('HTTP ' + res.status); js = await res.json(); }
+    if (!s.alive) return;
+    c.imgs = s.facades ? (js.data || []).map(im => prepImage(s, im)).filter(Boolean) : []; c.state = 2; s.ok++;
+    if (s.objects) c.objs = await fetchObjects(s, bb);
     assign(s, c);
   } catch (e) {
     c.state = 0; c.retry = performance.now() + 15000; s.fails++;
     if (s.fails === 4 && !s.ok) { log('Mapillary: ' + e.message); if (s.onFail) s.onFail(e.message); }
   } finally { s.busy--; }
+}
+
+// kaartobjecten (punten en verkeersborden) in het vak; alleen wat we kunnen tekenen
+async function fetchObjects(s, bb) {
+  const seen = new Set(), out = [];
+  for (const extra of ['', '&object_values=regulatory--*,warning--*,information--*,complementary--*']) {
+    try {
+      const res = await fetch(`https://graph.mapillary.com/map_features?access_token=${encodeURIComponent(s.token)}&fields=id,object_value,object_type,geometry,aligned_direction&bbox=${bb}&limit=1500${extra}`);
+      if (!res.ok) continue; const js = await res.json();
+      for (const o of (js.data || [])) {
+        if (seen.has(o.id) || !o.geometry) continue; seen.add(o.id);
+        const kind = kindOf(o.object_value || ''); if (!kind) continue;
+        out.push({ v: o.object_value, kind, dir: o.aligned_direction, xz: s.toLocal(o.geometry.coordinates[0], o.geometry.coordinates[1]) });
+      }
+    } catch (e) { }
+  }
+  return out;
 }
 
 function prepImage(s, im) {
@@ -150,7 +176,7 @@ function blocked(im, w, walls) {
 }
 
 function assign(s, c) {
-  const imgs = c.imgs, walls = c.walls; if (!imgs.length) { c.state = 3; return; }
+  const imgs = c.imgs, walls = c.walls; c.by = new Map(); if (!imgs.length || !walls.length) { c.state = 3; return; }
   const cand = walls.map(w => {
     const l = []; for (const im of imgs) { const sc = scoreWall(im, w); if (sc > .06) l.push([sc, im]); }
     l.sort((a, b) => b[0] - a[0]); const ok = []; for (const it of l) { if (!blocked(it[1], w, walls)) ok.push(it); if (ok.length >= 4) break; }
@@ -170,6 +196,7 @@ function assign(s, c) {
 
 function buildCell(s, c) {
   c.group = new THREE.Group(); s.group.add(c.group); c.state = 4;
+  if (c.objs && c.objs.length) { const ground = s.r.groundAt || s.r.th; c.objGroup = buildObjects(c.objs, ground, s.r.pts ? s.r : null); c.group.add(c.objGroup); }
   for (const [im, walls] of c.by) {
     const v = [], idx = []; let n = 0;
     for (const w of walls) {
@@ -196,6 +223,7 @@ function buildCell(s, c) {
 
 function dropCell(s, c) {
   if (!c.group) return;
+  if (c.objGroup) { c.group.remove(c.objGroup); disposeObjects(c.objGroup); c.objGroup = null; }
   c.group.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
   for (const t of c.tex) t.dispose(); s.nTex -= c.by ? c.by.size : 0; c.tex = [];
   s.group.remove(c.group); c.group = null; c.state = 3;
@@ -206,7 +234,7 @@ export function updateMly(pos, now) {
   const s = S; if (!s || !s.alive) return;
   // licht volgt dag/nacht
   const light = Math.min(1.05, .18 + sun.intensity / 2.6 * .5 + hemi.intensity / 1.6 * .4);
-  for (const c of s.cells.values()) if (c.group) for (const m of c.group.children) m.material.uniforms.light.value = light;
+  for (const c of s.cells.values()) if (c.group) for (const m of c.group.children) if (m.material && m.material.uniforms) m.material.uniforms.light.value = light;
   if (now - s.lastT < 500) return; s.lastT = now;
   if (s.fails > 6 && !s.ok) return;
   const near = [...s.cells.values()].map(c => [Math.hypot(c.cx - pos.x, c.cz - pos.z), c]).sort((a, b) => a[0] - b[0]);
@@ -216,7 +244,7 @@ export function updateMly(pos, now) {
   for (const [dd, c] of near) {
     if (dd > s.radius) break;
     if (c.state === 0 && s.busy < 4 && !(c.retry > now)) fetchCell(s, c);
-    else if (c.state === 3 && c.by && c.by.size && s.nTex + c.by.size <= s.maxTex && s.busy < 6) buildCell(s, c);
+    else if (c.state === 3 && ((c.by && c.by.size && s.nTex + c.by.size <= s.maxTex) || (!(c.by && c.by.size) && c.objs && c.objs.length)) && s.busy < 6) buildCell(s, c);
   }
 }
 

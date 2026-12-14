@@ -125,7 +125,7 @@ const tick = () => new Promise(r => setTimeout(r, 30));
 // echte luchtfoto's op de grond (instelling Wereld > Luchtfoto's)
 function photo(r, d) {
   setWxOrigin(d.o);
-  if (cfg.facades && cfg.mly) startMly(r, d, cfg.mly, { radius: cfg.quality === 'hoog' ? 230 : 170, maxTex: cfg.quality === 'laag' ? 16 : 30, onFail: m => toast('Gevelfoto\'s van Mapillary laden niet (' + m + '). Klopt je token bij Wereld?', 7000) });
+  if ((cfg.facades || cfg.mobj) && cfg.mly) startMly(r, d, cfg.mly, { facades: cfg.facades, objects: cfg.mobj, radius: cfg.quality === 'hoog' ? 230 : 170, maxTex: cfg.quality === 'laag' ? 16 : 30, onFail: m => toast('Gevelfoto\'s van Mapillary laden niet (' + m + '). Klopt je token bij Wereld?', 7000) });
   if (!cfg.photo) return;
   startOrtho(r, d, () => toast('Luchtfoto\'s laden niet (geen verbinding?). Je rijdt verder zonder.', 6000));
 }
@@ -157,7 +157,7 @@ async function setWorld(id) {
       const st = d.starts[Math.min(d.starts.length - 1, store.get('start', 0))];
       free = new FreeRide(d, st.node, net.groundAt, coords);
       route = free.route; route.google = !!wd.google; route.net = net;
-      $('credit').textContent = wd.google ? 'Google' : d.credit + (cfg.photo && d.ortho !== 'none' ? (d.ortho === 'ign' ? ' · Orthophoto © IGN' : ' · Luchtfoto © Digitaal Vlaanderen') : '') + (cfg.facades && cfg.mly ? ' · Gevels © Mapillary (CC BY-SA)' : '');
+      $('credit').textContent = wd.google ? 'Google' : d.credit + (cfg.photo && d.ortho !== 'none' ? (d.ortho === 'ign' ? ' · Orthophoto © IGN' : ' · Luchtfoto © Digitaal Vlaanderen') : '') + ((cfg.facades || cfg.mobj) && cfg.mly ? ' · Mapillary (CC BY-SA)' : '');
     } else if (wd && wd.file) {
       const d = await loadCity(wd.file);
       if (wd.google) {
@@ -175,7 +175,7 @@ async function setWorld(id) {
         showLoad('Stad opbouwen…'); await tick();
         route = cityRoute(d); buildCity(route); buildStadium(W.world, route, false); photo(route, d);
       }
-      $('credit').textContent = wd.google ? 'Google' : d.credit + (cfg.photo && d.ortho !== 'none' ? (d.ortho === 'ign' ? ' · Orthophoto © IGN' : ' · Luchtfoto © Digitaal Vlaanderen') : '') + (cfg.facades && cfg.mly ? ' · Gevels © Mapillary (CC BY-SA)' : '');
+      $('credit').textContent = wd.google ? 'Google' : d.credit + (cfg.photo && d.ortho !== 'none' ? (d.ortho === 'ign' ? ' · Orthophoto © IGN' : ' · Luchtfoto © Digitaal Vlaanderen') : '') + ((cfg.facades || cfg.mobj) && cfg.mly ? ' · Mapillary (CC BY-SA)' : '');
     } else if (id >= CLIMB_ID) {
       const def = routeDef(id); if (!def) throw new Error('route bestaat niet meer');
       showLoad('Klim opbouwen…'); await tick();
@@ -695,6 +695,7 @@ $('iErg').checked = cfg.erg; $('iErg').onchange = e => { cfg.erg = e.target.chec
 $('iZwo').onchange = e => { importZwo([...e.target.files]); e.target.value = ''; };
 renderWorkouts();
 $('iFac').checked = cfg.facades; $('iFac').onchange = e => { cfg.facades = e.target.checked; store.set('facades', cfg.facades); if (!WORLDS.find(w => w.id === cfg.route)?.google) setWorld(cfg.route); };
+$('iMobj').checked = cfg.mobj; $('iMobj').onchange = e => { cfg.mobj = e.target.checked; store.set('mobj', cfg.mobj); if (!WORLDS.find(w => w.id === cfg.route)?.google) setWorld(cfg.route); };
 $('iMly').value = cfg.mly; $('iMly').onchange = e => { cfg.mly = e.target.value.trim(); store.set('mly', cfg.mly); if (cfg.facades && !WORLDS.find(w => w.id === cfg.route)?.google) setWorld(cfg.route); };
 $('iPhoto').checked = cfg.photo; $('iPhoto').onchange = e => { cfg.photo = e.target.checked; store.set('photo', cfg.photo); if (!WORLDS.find(w => w.id === cfg.route)?.google) setWorld(cfg.route); };
 $('iTime').value = amb.time; $('iTime').onchange = e => setAmbience(e.target.value, null);

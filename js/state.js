@@ -54,7 +54,8 @@ export const cfg = {
   // Sleutel van project cyclecircle-517616: alleen Map Tiles API en alleen op mathiasroosen.github.io
   gkey: store.get('gkey', '') || 'AIzaSyC9hJReufeAkkzH4WHdiMuXmM9ex1rVVHI',
   quality: store.get('quality', 'hoog'),
-  facades: store.get('facades', true),  // echte gevelfoto's (Mapillary) op de eigen 3D-stad
+  facades: store.get('facades', true),
+  mobj: store.get('mobj', true),        // echte straatobjecten (Mapillary-kaartdata)  // echte gevelfoto's (Mapillary) op de eigen 3D-stad
   mly: store.get('mly', '') || MLY_TOKEN,
   spClient: store.get('spClient', ''),
 };
