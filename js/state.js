@@ -37,6 +37,9 @@ export const store = {
 // Live sensordata
 export const live = { power: 0, cadence: 0, hr: 0, src: '', powerAt: 0, cadAt: 0, hrAt: 0, hasPower: false, demo: false };
 
+// Mapillary client token (publiek bedoeld, alleen lezen)
+const MLY_TOKEN = '';
+
 // Instellingen
 export const cfg = {
   weight: store.get('weight', 76),      // renner (kg)
@@ -51,6 +54,8 @@ export const cfg = {
   // Sleutel van project cyclecircle-517616: alleen Map Tiles API en alleen op mathiasroosen.github.io
   gkey: store.get('gkey', '') || 'AIzaSyC9hJReufeAkkzH4WHdiMuXmM9ex1rVVHI',
   quality: store.get('quality', 'hoog'),
+  facades: store.get('facades', true),  // echte gevelfoto's (Mapillary) op de eigen 3D-stad
+  mly: store.get('mly', '') || MLY_TOKEN,
   spClient: store.get('spClient', ''),
 };
 

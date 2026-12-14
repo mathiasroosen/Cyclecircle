@@ -615,6 +615,7 @@ export function buildCity(r) {
       for (let i = 0; i <= sides; i++) { const t = ang + Math.PI / sides + i / sides * Math.PI * 2, q = sides === 4 ? rr * Math.SQRT2 : rr; R.v.push(x + Math.cos(t) * q, yTop - .2, z + Math.sin(t) * q); R.uv.push(i * ts / sides / 2, 0); R.c.push(spCol.r, spCol.g, spCol.b); R.n++; }
       for (let i = 0; i < sides; i++) R.idx.push(s0, s0 + 1 + i, s0 + 2 + i);
     };
+    const walls = r.walls = []; // straatgevels voor echte foto's (mapillary.js)
     for (const b of d.buildings) {
       const p = b.p; if (p.length < 3) continue;
       let area = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) area += (p[j][0] + p[i][0]) * (p[j][1] - p[i][1]); area = area / 2;
@@ -642,6 +643,10 @@ export function buildCity(r) {
       for (let i = 0; i < p.length; i++) {
         const a = p[i], e = p[(i + 1) % p.length], L = Math.hypot(e[0] - a[0], e[1] - a[1]); if (L < .05) continue;
         const sh = .9 + rnd() * .1; tmp.copy(wc).multiplyScalar(sh);
+        if (L > 2.5) { // gevel aan de straat? buitenwaartse normaal bepalen
+          const mx = (a[0] + e[0]) / 2, mz = (a[1] + e[1]) / 2, [q] = r.nearest(mx, mz, 36);
+          if (q < 36) { let nx = (e[1] - a[1]) / L, nz = -(e[0] - a[0]) / L; if (pip(mx + nx * .3, mz + nz * .3, p)) { nx = -nx; nz = -nz; } walls.push({ a, e, L, y0: base, y1: top, g: b.y, nx, nz }); }
+        }
         const uL = Math.max(1, Math.round(L / 3.2));
         if (gfH && L > 2.5) {
           const gc = shop ? tmp2.setScalar(.92 + rnd() * .08) : tmp;

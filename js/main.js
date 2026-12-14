@@ -9,6 +9,7 @@ import { openBuilder, initBuilder } from './builder.js';
 import { say, kmTxt, dutchVoices, whenVoices, setVoice, currentVoice } from './voice.js';
 import { amb, setAmbience, applyAmbience, rememberFog, updateAmbience, setWxOrigin } from './weather.js';
 import { startOrtho, updateOrtho, stopOrtho, orthoCredit } from './ortho.js';
+import { startMly, updateMly, stopMly } from './mapillary.js';
 import { zoneColor } from './workout.js';
 import { wo, tickWorkout, updateWorkoutHUD, renderWorkouts, importZwo, startWorkout, stopWorkout, allWorkouts } from './workout.js';
 import { game, resetGame, tickGame, ghostLap, ghostGap } from './game.js';
@@ -115,6 +116,7 @@ const tick = () => new Promise(r => setTimeout(r, 30));
 // echte luchtfoto's op de grond (instelling Wereld > Luchtfoto's)
 function photo(r, d) {
   setWxOrigin(d.o);
+  if (cfg.facades && cfg.mly) startMly(r, d, cfg.mly, { radius: cfg.quality === 'hoog' ? 230 : 170, maxTex: cfg.quality === 'laag' ? 16 : 30, onFail: m => toast('Gevelfoto\'s van Mapillary laden niet (' + m + '). Klopt je token bij Wereld?', 7000) });
   if (!cfg.photo) return;
   startOrtho(r, d, () => toast('Luchtfoto\'s laden niet (geen verbinding?). Je rijdt verder zonder.', 6000));
 }
@@ -123,7 +125,7 @@ async function setWorld(id) {
   stopRace();
   cfg.route = id; store.set('route', id); renderWorlds();
   if (googleMod) googleMod.stopGoogle(scene);
-  stopOrtho();
+  stopOrtho(); stopMly();
   sun.castShadow = renderer.shadowMap.enabled;
   try {
     const wd = WORLDS.find(w => w.id === id);
@@ -146,7 +148,7 @@ async function setWorld(id) {
       const st = d.starts[Math.min(d.starts.length - 1, store.get('start', 0))];
       free = new FreeRide(d, st.node, net.groundAt, coords);
       route = free.route; route.google = !!wd.google; route.net = net;
-      $('credit').textContent = wd.google ? 'Google' : d.credit + (cfg.photo ? (d.ortho === 'ign' ? ' · Orthophoto © IGN' : ' · Luchtfoto © Digitaal Vlaanderen') : '');
+      $('credit').textContent = wd.google ? 'Google' : d.credit + (cfg.photo ? (d.ortho === 'ign' ? ' · Orthophoto © IGN' : ' · Luchtfoto © Digitaal Vlaanderen') : '') + (cfg.facades && cfg.mly ? ' · Gevels © Mapillary (CC BY-SA)' : '');
     } else if (wd && wd.file) {
       const d = await loadCity(wd.file);
       if (wd.google) {
@@ -164,7 +166,7 @@ async function setWorld(id) {
         showLoad('Stad opbouwen…'); await tick();
         route = cityRoute(d); buildCity(route); buildStadium(W.world, route, false); photo(route, d);
       }
-      $('credit').textContent = wd.google ? 'Google' : d.credit + (cfg.photo ? (d.ortho === 'ign' ? ' · Orthophoto © IGN' : ' · Luchtfoto © Digitaal Vlaanderen') : '');
+      $('credit').textContent = wd.google ? 'Google' : d.credit + (cfg.photo ? (d.ortho === 'ign' ? ' · Orthophoto © IGN' : ' · Luchtfoto © Digitaal Vlaanderen') : '') + (cfg.facades && cfg.mly ? ' · Gevels © Mapillary (CC BY-SA)' : '');
     } else if (id >= CLIMB_ID) {
       const def = routeDef(id); if (!def) throw new Error('route bestaat niet meer');
       showLoad('Klim opbouwen…'); await tick();
@@ -583,7 +585,7 @@ function frame(now) {
     const ahead = at(route, dist + la); cam.lookAt(ahead.x, ahead.y + gy + V[3], ahead.z);
   }
   followSun(rider.position);
-  if (!route.google) updateOrtho(rider.position, now);
+  if (!route.google) { updateOrtho(rider.position, now); updateMly(rider.position, now); }
   if (now - cullT > 500) { cullT = now; W.cullChunks(rider.position, cfg.quality === 'hoog' ? 1300 : 900); }
   // matchdag op Stayen
   if (hasStadium()) {
@@ -683,6 +685,8 @@ $('iFtp').value = cfg.ftp; $('iFtp').onchange = e => { const v = Math.round(+e.t
 $('iErg').checked = cfg.erg; $('iErg').onchange = e => { cfg.erg = e.target.checked; store.set('erg', cfg.erg); };
 $('iZwo').onchange = e => { importZwo([...e.target.files]); e.target.value = ''; };
 renderWorkouts();
+$('iFac').checked = cfg.facades; $('iFac').onchange = e => { cfg.facades = e.target.checked; store.set('facades', cfg.facades); if (!WORLDS.find(w => w.id === cfg.route)?.google) setWorld(cfg.route); };
+$('iMly').value = cfg.mly; $('iMly').onchange = e => { cfg.mly = e.target.value.trim(); store.set('mly', cfg.mly); if (cfg.facades && !WORLDS.find(w => w.id === cfg.route)?.google) setWorld(cfg.route); };
 $('iPhoto').checked = cfg.photo; $('iPhoto').onchange = e => { cfg.photo = e.target.checked; store.set('photo', cfg.photo); if (!WORLDS.find(w => w.id === cfg.route)?.google) setWorld(cfg.route); };
 $('iTime').value = amb.time; $('iTime').onchange = e => setAmbience(e.target.value, null);
 $('iWx').value = amb.wx; $('iWx').onchange = e => setAmbience(null, e.target.value);
