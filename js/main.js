@@ -23,7 +23,7 @@ import { spLogin, spLogout, spHandleRedirect, spPoll, spToggle, spNext, spPrev, 
 const aMin = a => { let m = Infinity; for (const v of a) if (v < m) m = v; return m; }, aMax = a => { let m = -Infinity; for (const v of a) if (v > m) m = v; return m; }; // geen spread: lange lijsten laten de stack overlopen
 
 let googleMod = null; // wordt pas geladen als je Google 3D kiest
-const OWN = { 4: 3, 6: 5, 8: 7, 10: 9, 12: 11, 14: 13 };
+const OWN = { 4: 3, 6: 5, 8: 7, 10: 9, 12: 11, 14: 13, 16: 15, 18: 17, 20: 19, 22: 21 };
 async function loadGoogle() {
   const m = await import('./google.js');
   m.google.onFail = err => {
@@ -44,6 +44,14 @@ const WORLDS = [
   { id: 14, name: 'Ronde Google 3D', info: 'Fotorealistisch · 35 km · kasseien en hellingen', file: 'ronde.json', google: true },
   { id: 9, name: 'Tongeren-rit', info: 'Eigen 3D · 50 km · via Borgloon naar Tongeren', file: 'tongeren.json' },
   { id: 10, name: 'Tongeren Google 3D', info: 'Fotorealistisch · 50 km · Basiliek en Grote Markt', file: 'tongeren.json', google: true },
+  { id: 15, name: 'Muur van Geraardsbergen', info: 'Eigen 3D · 2,2 km · Markt, Oudenberg, Kapelmuur', file: 'muur.json' },
+  { id: 16, name: 'Muur Google 3D', info: 'Fotorealistisch · 2,2 km', file: 'muur.json', google: true },
+  { id: 17, name: 'Mur de Huy', info: 'Eigen 3D · 5,4 km · Chemin des Chapelles', file: 'huy.json' },
+  { id: 18, name: 'Mur de Huy Google 3D', info: 'Fotorealistisch · 5,4 km', file: 'huy.json', google: true },
+  { id: 19, name: 'La Redoute', info: 'Eigen 3D · 7,3 km · vanuit Remouchamps', file: 'redoute.json' },
+  { id: 20, name: 'La Redoute Google 3D', info: 'Fotorealistisch · 7,3 km', file: 'redoute.json', google: true },
+  { id: 21, name: 'Cauberg', info: 'Eigen 3D · 6,8 km · Valkenburg', file: 'cauberg.json' },
+  { id: 22, name: 'Cauberg Google 3D', info: 'Fotorealistisch · 6,8 km', file: 'cauberg.json', google: true },
   { id: 7, name: 'Vrij rijden Sint-Truiden', info: 'Eigen 3D · kies zelf je afslagen', file: 'st_vrij.json', free: true },
   { id: 8, name: 'Vrij rijden Google 3D', info: 'Fotorealistisch · kies zelf je afslagen', file: 'st_vrij.json', free: true, google: true },
   ...ROUTES.map((r, i) => ({ id: i, name: r.name, info: ['Glooiend · 8 km', 'Vlak · 6 km', 'Bergen · 10 km'][i] })),
@@ -66,6 +74,7 @@ function places() {
   if (mine) { const st = profileStats(mine.L, mine.hs); md = fmt(mine.L / 1000, 1) + ' km · ' + Math.round(st.up) + ' hm · max ' + Math.round(st.max) + '%'; }
   return [...BASE_PLACES.slice(0, 5),
     { n: 'Bekende klimmen', wide: true, bg: 'linear-gradient(135deg,#3b4652,#6d7f8f 55%,#e9eef2)', d: c ? c.n + ' vanuit ' + c.from + ' · ' + fmt(c.L / 1000, 1) + ' km · ' + c.up + ' hm · gemiddeld ' + fmt(c.up / c.L * 100, 1) + '%' : 'Alpen, Pyreneeën, Giro en de Vlaamse en Waalse muren, als klim met afdaling', o: CLIMBS.map((c, i) => [CLIMB_ID + i, c.k]) },
+    { n: 'Klassiekers op echte wegen', wide: true, bg: 'linear-gradient(135deg,#5a3a24,#a8673f 55%,#f1d9a8)', d: 'Echte straten en gebouwen met gevelfoto\'s: Muur van Geraardsbergen, Mur de Huy, La Redoute en Cauberg', o: [[15, 'Muur'], [16, 'Muur G3D'], [17, 'Huy'], [18, 'Huy G3D'], [19, 'Redoute'], [20, 'Redoute G3D'], [21, 'Cauberg'], [22, 'Cauberg G3D']] },
     { n: 'Mijn routes', wide: true, bg: 'linear-gradient(135deg,#40205a,#8a3f8f 55%,#ff9f5a)', d: md, o: my.map(r => [r.id, r.name]), act: [['new', '+ Nieuwe route'], ...(mine ? [['edit', 'Bewerken']] : [])] },
     ...BASE_PLACES.slice(5)];
 }
@@ -148,7 +157,7 @@ async function setWorld(id) {
       const st = d.starts[Math.min(d.starts.length - 1, store.get('start', 0))];
       free = new FreeRide(d, st.node, net.groundAt, coords);
       route = free.route; route.google = !!wd.google; route.net = net;
-      $('credit').textContent = wd.google ? 'Google' : d.credit + (cfg.photo ? (d.ortho === 'ign' ? ' · Orthophoto © IGN' : ' · Luchtfoto © Digitaal Vlaanderen') : '') + (cfg.facades && cfg.mly ? ' · Gevels © Mapillary (CC BY-SA)' : '');
+      $('credit').textContent = wd.google ? 'Google' : d.credit + (cfg.photo && d.ortho !== 'none' ? (d.ortho === 'ign' ? ' · Orthophoto © IGN' : ' · Luchtfoto © Digitaal Vlaanderen') : '') + (cfg.facades && cfg.mly ? ' · Gevels © Mapillary (CC BY-SA)' : '');
     } else if (wd && wd.file) {
       const d = await loadCity(wd.file);
       if (wd.google) {
@@ -166,7 +175,7 @@ async function setWorld(id) {
         showLoad('Stad opbouwen…'); await tick();
         route = cityRoute(d); buildCity(route); buildStadium(W.world, route, false); photo(route, d);
       }
-      $('credit').textContent = wd.google ? 'Google' : d.credit + (cfg.photo ? (d.ortho === 'ign' ? ' · Orthophoto © IGN' : ' · Luchtfoto © Digitaal Vlaanderen') : '') + (cfg.facades && cfg.mly ? ' · Gevels © Mapillary (CC BY-SA)' : '');
+      $('credit').textContent = wd.google ? 'Google' : d.credit + (cfg.photo && d.ortho !== 'none' ? (d.ortho === 'ign' ? ' · Orthophoto © IGN' : ' · Luchtfoto © Digitaal Vlaanderen') : '') + (cfg.facades && cfg.mly ? ' · Gevels © Mapillary (CC BY-SA)' : '');
     } else if (id >= CLIMB_ID) {
       const def = routeDef(id); if (!def) throw new Error('route bestaat niet meer');
       showLoad('Klim opbouwen…'); await tick();
