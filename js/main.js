@@ -1,6 +1,6 @@
 // Cyclecircle hoofdprogramma
 import * as THREE from 'three';
-import { $, fmt, log, toast, setChip, store, live, cfg, estPower } from './state.js';
+import { $, fmt, log, toast, setChip, store, live, cfg, estPower, SP_CLIENT } from './state.js';
 import { bt, connectBike, connectHR, sendGrade, demoTick, setDemoTarget } from './ble.js';
 import { ROUTES, procRoute, cityRoute, netRoute, at, gradeAt, idxAt } from './route.js';
 import { FreeRide } from './free.js';
@@ -718,7 +718,7 @@ $('cFull').onclick = async () => { try { document.fullscreenElement ? await docu
 
 // Spotify
 $('spRedir').textContent = location.origin + location.pathname;
-$('iSp').value = cfg.spClient; $('iSp').onchange = e => { cfg.spClient = e.target.value.trim(); store.set('spClient', cfg.spClient); };
+$('iSp').value = cfg.spClient; $('iSp').onchange = e => { cfg.spClient = e.target.value.trim() || SP_CLIENT; store.set('spClient', cfg.spClient); };
 $('cSp').onclick = spLogin;
 $('cSpOut').onclick = spLogout;
 $('mPlay').onclick = spToggle; $('mNext').onclick = spNext; $('mPrev').onclick = spPrev;
