@@ -91,9 +91,46 @@ export const roadTex = canvasTex(128, 512, (x, w, h) => {
 // Asfalt zonder lijnen (zijstraten)
 // wegdek: droog mat, nat glanzend met weerspiegelde lucht (zie weather.js)
 export const roadMats = new Map();
+// Asfalt zoals het echt ligt: grote kleurvlekken, herstelde stroken nieuwer (donkerder) asfalt, rijsporen
+// die gladder en donkerder zijn, haarscheurtjes en een rafelige rand. Alles in de shader, niets extra te laden.
+const asphaltPatch = sh => {
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRw;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRw = (modelMatrix * vec4(transformed, 1.)).xyz;');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+    varying vec3 vRw; float aWear = 0.;
+    float aH(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 45758.5); }
+    float aN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(aH(i), aH(i + vec2(1, 0)), f.x), mix(aH(i + vec2(0, 1)), aH(i + vec2(1, 1)), f.x), f.y); }`)
+    .replace('#include <map_fragment>', `#include <map_fragment>
+    {
+      vec2 w = vRw.xz, uv = vMapUv; float lum = dot(diffuseColor.rgb, vec3(.33));
+      float paint = smoothstep(.25, .45, lum); // witte lijnen niet bevuilen
+      float big = aN(w / 23.) * .6 + aN(w / 7.) * .4;
+      vec3 c = diffuseColor.rgb * (.86 + .26 * big) * mix(vec3(1.), vec3(1.03, 1., .96), aN(w / 41. + 5.));
+      // herstelde stroken: per 12 m en per rijstrook soms nieuwer, donkerder asfalt met zachte naad
+      vec2 cell = vec2(floor(uv.x * 2.), floor(uv.y * 1.3 + aH(vec2(floor(uv.x * 2.), 9.))));
+      float pk = aH(cell + 17.), fy = fract(uv.y * 1.3 + aH(vec2(cell.x, 9.))), fx = fract(uv.x * 2.);
+      float patchM = step(.8, pk) * smoothstep(0., .03, fy) * smoothstep(1., .97, fy) * smoothstep(0., .06, fx) * smoothstep(1., .94, fx) * step(fy, .35 + .6 * aH(cell + 3.));
+      c = mix(c, c * .68, patchM);
+      // rijsporen: twee per rijstrook
+      float tx = uv.x; aWear = exp(-pow((tx - .2) / .045, 2.)) + exp(-pow((tx - .35) / .045, 2.)) + exp(-pow((tx - .65) / .045, 2.)) + exp(-pow((tx - .8) / .045, 2.));
+      aWear *= .7 + .3 * aN(w / 3.);
+      c *= 1. - .1 * aWear;
+      // haarscheurtjes en een rafelige, vuile rand
+      float cr = abs(aN(w * .9) - .5) + abs(aN(w * 2.1 + 7.) - .5) * .5;
+      c *= 1. - .45 * smoothstep(.035, .0, cr) * step(.6, aN(w / 11. + 2.)) * (1. - patchM);
+      float edge = min(tx, 1. - tx); c *= mix(.78, 1., smoothstep(.0, .05 + .03 * aN(w * 1.3), edge));
+      diffuseColor.rgb = mix(c, diffuseColor.rgb, paint);
+    }`)
+    .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+    roughnessFactor = clamp(roughnessFactor - .12 * aWear, .05, 1.);`);
+};
 function roadMat(tex, extra) {
   const k = tex.uuid + (extra.side || 0) + extra.polygonOffsetFactor;
-  if (!roadMats.has(k)) { const m = new THREE.MeshStandardMaterial({ map: tex, roughness: .95, metalness: 0, envMapIntensity: 0, ...extra }); const n = normals.get(tex); if (n && n.image) m.normalMap = n; m.normalScale.setScalar(n ? n.userData.scale : 1); allMats.add(m); roadMats.set(k, m); }
+  if (!roadMats.has(k)) {
+    const m = new THREE.MeshStandardMaterial({ map: tex, roughness: .95, metalness: 0, envMapIntensity: 0, ...extra }); const n = normals.get(tex); if (n && n.image) m.normalMap = n; m.normalScale.setScalar(n ? n.userData.scale : 1);
+    if (PBR && tex !== cobTex) { m.onBeforeCompile = asphaltPatch; m.customProgramCacheKey = () => 'asphalt'; }
+    allMats.add(m); roadMats.set(k, m);
+  }
   return roadMats.get(k);
 }
 // kasseien: rijen ronde, grijsbruine stenen
@@ -198,10 +235,45 @@ export const litTex = canvasTex(512, 512, (x, w, h) => {
 litTex.repeat.set(.25, .25);
 // Echte materialen: gegenereerde texturen (tools/gentex.py) met reliëf (normal map). Alfa van de kleurtextuur
 // is een tintmasker (0,5 = eigen kleur zoals raam en kozijn, 1 = muur die de gebouwkleur krijgt).
+// Glas: het raam weerspiegelt de lucht van dit moment (zelfde kleuren als de hemelkoepel) en een verzonnen
+// skyline van de overkant, sterker onder een scherpe hoek (Fresnel), met zonneglinstering en per raam
+// een ander interieur (gordijnen, lamellen, donker). Herkend aan de blauwe tint binnen het tintmasker.
+const glassPatch = sh => {
+  tintMask(sh);
+  Object.assign(sh.uniforms, { gTop: skyMat.uniforms.top, gMid: skyMat.uniforms.mid, gHor: skyMat.uniforms.hor });
+  sh.fragmentShader = sh.fragmentShader
+    .replace('#include <common>', `#include <common>
+    uniform vec3 gTop, gMid, gHor; float gMask = 0.; vec2 gId = vec2(0.);
+    float gH(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float gN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(gH(i), gH(i + vec2(1, 0)), f.x), mix(gH(i + vec2(0, 1)), gH(i + vec2(1, 1)), f.x), f.y); }`)
+    .replace('#include <roughnessmap_fragment>', `#ifdef USE_MAP
+      gMask = (1. - clamp(sampledDiffuseColor.a * 2. - 1., 0., 1.)) * smoothstep(1.45, 1.9, sampledDiffuseColor.b / (sampledDiffuseColor.r + .004));
+      gId = floor(vMapUv);
+      { float k = gH(gId); vec3 inside = k < .3 ? vec3(.06, .055, .05) : k < .55 ? vec3(.5, .45, .38) : k < .7 ? vec3(.33, .32, .3) : vec3(.11, .1, .09);
+        diffuseColor.rgb = mix(diffuseColor.rgb, inside * .4, gMask * .9); }
+    #endif
+    #include <roughnessmap_fragment>
+    roughnessFactor = mix(roughnessFactor, .04, gMask);`)
+    .replace('#include <opaque_fragment>', `if (gMask > .01) {
+      vec3 V = normalize(vViewPosition), N = normalize(normal);
+      vec3 Rw = inverseTransformDirection(reflect(-V, N), viewMatrix);
+      Rw.xz += (vec2(gH(gId + 3.1), gH(gId + 7.7)) - .5) * .06; // ruiten staan nooit perfect vlak
+      float h = Rw.y, az = atan(Rw.z, Rw.x);
+      vec3 sk = mix(gHor, gMid, smoothstep(-.03, .12, h)); sk = mix(sk, gTop, smoothstep(.12, .6, h));
+      { vec2 cu = Rw.xz / (max(h, 0.) + .12) * 1.6; float cl = gN(cu) * .65 + gN(cu * 2.3 + 3.) * .35; sk = mix(sk, gHor * 1.12, smoothstep(.5, .85, cl) * .85); } // wolken
+      float bin = floor(az * 7.), bh = .05 + .32 * gH(vec2(bin, 1.)) * step(.25, gH(vec2(bin, 2.)));
+      float ob = gH(vec2(bin, 4.)); vec3 opp = mix(ob < .6 ? vec3(.2, .09, .055) : vec3(.42, .39, .34), gHor, .3) * (.55 + .3 * gH(vec2(bin, 5.)));
+      opp *= 1. - .55 * step(.55, fract(az * 45.)) * step(.45, fract(h * 16.)); // ramen van de overkant
+      sk = h < bh ? opp : sk; sk = h < -.12 ? gHor * .12 : sk; // overkant, onderaan de straat
+      float fres = .08 + .92 * pow(1. - clamp(dot(N, V), 0., 1.), 5.);
+      outgoingLight = mix(outgoingLight, sk * 1.15, fres * gMask * .9);
+    }
+    #include <opaque_fragment>`);
+};
 function wallMat(map, lit, roughness = .9) {
   const opts = { vertexColors: true, map, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: lit, emissiveIntensity: 0 };
   const m = PBR ? new THREE.MeshStandardMaterial({ ...opts, roughness, metalness: 0, normalScale: new THREE.Vector2(.9, .9) }) : new THREE.MeshLambertMaterial(opts);
-  m.onBeforeCompile = tintMask; m.customProgramCacheKey = () => 'tint'; allMats.add(m); return m;
+  m.onBeforeCompile = PBR && lit ? glassPatch : tintMask; m.customProgramCacheKey = () => PBR && lit ? 'tintglass' : 'tint'; allMats.add(m); return m;
 }
 export const brick2Tex = canvasTex(128, 128, facadeDraw(true)), plaster2Tex = canvasTex(128, 128, facadeDraw(false));
 export const stoneTex = canvasTex(64, 64, (x, w, h) => { x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); speckle(x, w, h, 300, ['rgba(0,0,0,.06)']); });
@@ -268,6 +340,50 @@ function sidewalks(r, W, wide, lift, wideAt) {
   m.receiveShadow = true; return m;
 }
 
+// Berm buiten de bebouwde kom: een strook grind en aangereden aarde tegen het asfalt, daarna een grastalud
+// dat afloopt naar het veld, met een rafelige buitenrand zodat er geen rechte naad met de grond is.
+const vergeMat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+vergeMat.onBeforeCompile = sh => {
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float vk; varying float vK; varying vec2 vWv;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvK = vk; vWv = (modelMatrix * vec4(transformed, 1.)).xz;');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+    varying float vK; varying vec2 vWv;
+    float vH(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    float vN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(vH(i), vH(i + vec2(1, 0)), f.x), mix(vH(i + vec2(0, 1)), vH(i + vec2(1, 1)), f.x), f.y); }`)
+    .replace('#include <color_fragment>', `#include <color_fragment>
+    {
+      float n = vN(vWv * 1.7) * .55 + vN(vWv * 5.3) * .3 + vN(vWv * 17.) * .15, fine = vH(floor(vWv * 40.));
+      if (vK > .82 + .16 * n) discard; // rafelige rand naar het veld
+      vec3 gravel = mix(vec3(.36, .33, .29), vec3(.52, .48, .42), fine) * (.85 + .3 * n);
+      vec3 dirt = vec3(.3, .25, .18) * (.8 + .4 * n);
+      vec3 grass = mix(vec3(.2, .33, .11), vec3(.36, .47, .19), n) * (.85 + .3 * fine) ;
+      grass = mix(grass, vec3(.42, .43, .2), step(.82, vN(vWv * .4 + 9.)) * .5); // droge plekken
+      float g = smoothstep(.12, .3, vK + (n - .5) * .22);
+      vec3 c = mix(mix(gravel, dirt, smoothstep(.05, .14, vK + (n - .5) * .1)), grass, g);
+      diffuseColor.rgb = c;
+    }`);
+};
+const V_OUT = [0, .25, .7, 1.4, 2.6], V_DROP = [.02, .06, .18, .36, .5];
+const vergeDrop = d => { for (let j = 1; j < V_OUT.length; j++) if (d <= V_OUT[j]) return V_DROP[j - 1] + (V_DROP[j] - V_DROP[j - 1]) * (d - V_OUT[j - 1]) / (V_OUT[j] - V_OUT[j - 1]); return V_DROP[V_DROP.length - 1]; };
+function verges(r, W, lift, skip) {
+  const v = [], uv = [], k = [], idx = []; let n = 0;
+  const OUT = V_OUT, DROP = V_DROP;
+  for (const side of [1, -1]) {
+    let prev = false;
+    for (let i = 0; i <= r.N; i++) {
+      const p = r.pts[i % r.N], q = r.pts[(i + 1) % r.N], o = r.pts[(i - 1 + r.N) % r.N];
+      const dx = q[0] - o[0], dz = q[1] - o[1], l = Math.hypot(dx, dz) || 1, nx = -dz / l * side, nz = dx / l * side, y = r.h[i % r.N] + lift;
+      const on = !skip(i % r.N);
+      for (let j = 0; j < OUT.length; j++) { const d = W + OUT[j]; v.push(p[0] + nx * d, y - DROP[j], p[1] + nz * d); uv.push(j, r.s[i % r.N]); k.push(OUT[j] / OUT[OUT.length - 1]); }
+      if (i && on && prev) for (let j = 0; j < OUT.length - 1; j++) { const a = n - OUT.length + j, b = n + j; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+      prev = on; n += OUT.length;
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('vk', new THREE.Float32BufferAttribute(k, 1)); g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, vergeMat); m.receiveShadow = true; return m;
+}
+
 // Bomen (stam + twee kruinen) als instanced meshes
 // Boomkruin: bobbelige kern plus gekruiste kaarten met uitgesneden blaadjes; normalen wijzen van het midden weg
 // zodat de kruin als één zachte bol belicht wordt (zoals in moderne games). Op 'laag' de oude veelvlakken.
@@ -313,6 +429,24 @@ function treeSet(max, blossom = false) {
       if (blossom) { const pk = rnd(); col.setHSL(pk < .55 ? .95 : .1, pk < .55 ? .55 : .2, .86 + rnd() * .06); c1.setColorAt(k, col); col.setHSL(.27, .35, .55 + rnd() * .1); col.lerp(new THREE.Color(0xffffff), .55); c2.setColorAt(k, col); }
       else { col.setHSL(.27 + rnd() * .06, .45, .32 + rnd() * .1); c1.setColorAt(k, col); col.offsetHSL(0, 0, .06); c2.setColorAt(k, col); }
       trunk.count = c1.count = c2.count = k + 1;
+    },
+  };
+}
+// Populieren: hoge smalle bomen in rijen langs de perceelranden, typisch voor Haspengouw en de Vlaamse akkers
+function poplarSet(max) {
+  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(.1, .22, 9, 5), new THREE.MeshLambertMaterial({ color: 0x6a6258 }), max);
+  const crown = new THREE.InstancedMesh(crownB, leafMat, max);
+  for (const m of [trunk, crown]) { m.castShadow = true; m.receiveShadow = true; m.count = 0; }
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), E = new THREE.Euler(), col = new THREE.Color();
+  return {
+    meshes: [trunk, crown],
+    add(x, y, z, s) {
+      const k = trunk.count; if (k >= max) return;
+      E.set((rnd() - .5) * .04, rnd() * 6.28, (rnd() - .5) * .04); Q.setFromEuler(E);
+      S.set(s, s, s); P.set(x, y + 4.5 * s, z); M.compose(P, Q, S); trunk.setMatrixAt(k, M);
+      S.set(s * (.62 + rnd() * .12), s * (3.4 + rnd() * .8), s * (.62 + rnd() * .12)); P.set(x, y + 11 * s, z); M.compose(P, Q, S); crown.setMatrixAt(k, M);
+      col.setHSL(.24 + rnd() * .05, .4, .3 + rnd() * .08); crown.setColorAt(k, col);
+      trunk.count = crown.count = k + 1;
     },
   };
 }
@@ -423,8 +557,18 @@ const personGeo = (() => {
   const hair = new THREE.SphereGeometry(.118, 12, 8, 0, Math.PI * 2, 0, Math.PI * .55).scale(1, 1.1, 1.08).translate(0, 1.68, -.008);
   return { b, lg, h, arm, hair };
 })();
-const tuftGeo = (() => { const gs = []; for (let i = 0; i < 3; i++) { const p = new THREE.PlaneGeometry(.5, .45); p.translate(0, .22, 0); p.rotateY(i * Math.PI / 3); gs.push(p); } return mergeGeometries(gs); })();
-const tuftMat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide, alphaTest: .5, map: canvasTex(64, 64, (x, w, h) => { x.clearRect(0, 0, w, h); for (let i = 0; i < 26; i++) { const bx = 4 + Math.random() * 56, lean = (Math.random() - .5) * 18; x.strokeStyle = `hsl(${85 + Math.random() * 25},${45 + Math.random() * 20}%,${28 + Math.random() * 18}%)`; x.lineWidth = 2 + Math.random() * 2; x.beginPath(); x.moveTo(bx, h); x.quadraticCurveTo(bx + lean * .3, h * .5, bx + lean, 6 + Math.random() * 20); x.stroke(); } }, false) });
+const tuftGeo = (() => { const gs = []; for (let i = 0; i < 3; i++) { const p = new THREE.PlaneGeometry(.7, .5); p.translate(0, .22, 0); p.rotateY(i * Math.PI / 3); gs.push(p); } return mergeGeometries(gs); })();
+// graspol: veel dunne sprieten, donker aan de voet en lichter naar de toppen, hier en daar een pluim of bloempje
+const tuftMat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide, alphaTest: .45, map: canvasTex(128, 128, (x, w, h) => {
+  x.clearRect(0, 0, w, h); x.lineCap = 'round';
+  for (let i = 0; i < 70; i++) {
+    const bx = 6 + Math.random() * 116, lean = (Math.random() - .5) * 46, top = 4 + Math.random() * 60, hu = 78 + Math.random() * 30, L = 26 + Math.random() * 22;
+    const g = x.createLinearGradient(0, h, 0, top); g.addColorStop(0, `hsl(${hu},45%,${L * .45}%)`); g.addColorStop(1, `hsl(${hu - 12},${38 + Math.random() * 20}%,${L + 14}%)`);
+    x.strokeStyle = g; x.lineWidth = 1 + Math.random() * 1.6; x.beginPath(); x.moveTo(bx, h); x.quadraticCurveTo(bx + lean * .2, (h + top) / 2, bx + lean, top); x.stroke();
+    if (Math.random() < .08) { x.fillStyle = `hsl(${40 + Math.random() * 20},30%,${55 + Math.random() * 20}%)`; x.beginPath(); x.ellipse(bx + lean, top, 1.6, 5, lean * .02, 0, 7); x.fill(); }
+  }
+  for (let i = 0; i < 4; i++) { x.fillStyle = ['#f4f1e6', '#f2d33a', '#c98ad8', '#ffffff'][i]; x.beginPath(); x.arc(15 + Math.random() * 98, 30 + Math.random() * 40, 2.4, 0, 7); x.fill(); }
+}, false) });
 function addStreetLife(w, r, um, isBuilt) {
   const CS = 300, groups = new Map(), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(1, 1, 1), P = new THREE.Vector3(), E = new THREE.Euler(), col = new THREE.Color();
   const bucket = (x, z) => { const k = Math.floor(x / CS) + ',' + Math.floor(z / CS); if (!groups.has(k)) groups.set(k, { cx: (Math.floor(x / CS) + .5) * CS, cz: (Math.floor(z / CS) + .5) * CS, car: [], ppl: [], tuft: [] }); return groups.get(k); };
@@ -436,9 +580,11 @@ function addStreetLife(w, r, um, isBuilt) {
       if (um[i]) {
         if (s % 15 === 0 && rnd() < .3) { const o = 2.75; bucket(p[0], p[1]).car.push([p[0] + nx * o * side, y + .18, p[1] + nz * o * side, yaw + (rnd() < .5 ? 0 : Math.PI) * 0]); }
         if (s % 6 === 0 && rnd() < .12) { const o = 3.6 + .6 + rnd() * 1.3; bucket(p[0], p[1]).ppl.push([p[0] + nx * o * side, y + .18, p[1] + nz * o * side, yaw + (rnd() < .5 ? 0 : Math.PI) + (rnd() - .5) * .6]); }
-      } else for (let n = 0; n < 2; n++) {
-        const o = 3.7 + rnd() * rnd() * 5, x = p[0] + nx * o * side, z = p[1] + nz * o * side;
-        if (!isBuilt(x, z)) bucket(p[0], p[1]).tuft.push([x, (r.groundAt ? r.groundAt(x, z) : y) - .05, z, rnd() * 6.28, .35 + rnd() * .4]);
+      } else for (let n = 0; n < (PBR ? 5 : 2); n++) {
+        // dicht in de berm (die met een talud afloopt), wat losser verder het veld in
+        const o = 4.1 + rnd() * rnd() * 5.5, x = p[0] + nx * o * side, z = p[1] + nz * o * side, dd = o - 3.6;
+        const gy = PBR && dd < 2.6 ? y + .18 - vergeDrop(dd) : (r.groundAt ? r.groundAt(x, z) : y);
+        if (!isBuilt(x, z)) bucket(p[0], p[1]).tuft.push([x, gy - .04, z, rnd() * 6.28, .4 + rnd() * .45]);
       }
     }
   }
@@ -470,7 +616,7 @@ function addStreetLife(w, r, um, isBuilt) {
     }
     if (gr.tuft.length) {
       const t = new THREE.InstancedMesh(tuftGeo, tuftMat, gr.tuft.length);
-      gr.tuft.forEach(([x, y, z, a, sc], k) => { E.set(0, a, 0); Q.setFromEuler(E); P.set(x, y, z); S.set(sc, sc * (.8 + rnd() * .5), sc); M.compose(P, Q, S); t.setMatrixAt(k, M); t.setColorAt(k, col.setHSL(.22 + rnd() * .04, .5, .62 + rnd() * .18)); });
+      gr.tuft.forEach(([x, y, z, a, sc], k) => { E.set(0, a, 0); Q.setFromEuler(E); P.set(x, y, z); S.set(sc, sc * (.8 + rnd() * .5), sc); M.compose(P, Q, S); t.setMatrixAt(k, M); t.setColorAt(k, col.setHSL(.2 + rnd() * .06, .35 + rnd() * .2, .72 + rnd() * .2)); });
       S.set(1, 1, 1); g.add(t);
     }
     w.add(g); (w.userData.chunks ||= []).push(g);
@@ -581,7 +727,7 @@ export function buildCity(r) {
         const a = p[Math.max(0, i - 1)], b = p[Math.min(p.length - 1, i + 1)], dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
         const nx = -dz / l * wd, nz = dx / l * wd, y = th(p[i][0], p[i][1]) + (free ? .16 : .12);
         if (i) acc += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
-        v.push(p[i][0] + nx, y, p[i][1] + nz, p[i][0] - nx, y, p[i][1] - nz); uv.push(0, acc / 6, wd / 3, acc / 6);
+        v.push(p[i][0] + nx, y, p[i][1] + nz, p[i][0] - nx, y, p[i][1] - nz); uv.push(0, acc / 6, 1, acc / 6); // 0-1 over de breedte (rijsporen, rand)
         if (i) idx.push(n - 2, n - 1, n, n - 1, n + 1, n); n += 2;
       }
     }
@@ -598,6 +744,7 @@ export function buildCity(r) {
     const cob = (d.cob || []).filter(c => c[1] > c[0]).sort((x, y) => x[0] - y[0]);
     let at = 0; for (const [a, b] of cob) { if (a > at) w.add(ribbon(r, 3.6, .18, roadTex, 12, at, a)); w.add(ribbon(r, 3.6, .18, cobTex, 1.9, a, b)); at = b; }
     w.add(ribbon(r, 3.6, .18, roadTex, 12, at, r.N), sidewalks(r, 3.6, 2.2, .18, i => um[i] ? 2.2 : 0));
+    if (PBR) w.add(verges(r, 3.6, .18, i => um[i]));
   }
 
   // Gebouwen: gevels met ramen, schuine daken bij kleine panden
@@ -771,6 +918,25 @@ export function buildCity(r) {
     const [q] = r.nearest(x, z, 30); if (q < 8) continue;
     const y = th(x, z); if (berg && (y > 1560 || y > 1420 && rnd() < (y - 1420) / 140)) continue;
     trees.add(x, y, z, berg ? .55 + rnd() * .5 : .7 + rnd() * .7);
+  }
+  // populierenrijen op de randen tussen de akkerstroken (zelfde raster als de akkershader: 170 m brede stroken, 0,42 rad gedraaid)
+  const pop = poplarSet(PBR && !berg ? 4200 : 0);
+  if (PBR && !berg) {
+    const an = .42, ca = Math.cos(an), sa = Math.sin(an), gx1 = G.x0 + (G.nx - 1) * G.s, gz1 = G.z0 + (G.nz - 1) * G.s;
+    for (let t = 0; t < 1200 && pop.meshes[0].count < 4100; t++) {
+      // een punt (meestal binnen 700 m van het parcours), dan de dichtstbijzijnde strookrand en een stuk rij van 50-220 m daarlangs
+      const rp = r.pts[Math.floor(rnd() * r.N)], nearR = rnd() < .8;
+      const x = nearR ? rp[0] + (rnd() - .5) * 1400 : G.x0 + rnd() * (gx1 - G.x0), z = nearR ? rp[1] + (rnd() - .5) * 1400 : G.z0 + rnd() * (gz1 - G.z0), qx = ca * x + sa * z, qy = Math.round((-sa * x + ca * z) / 170) * 170 + 2.5;
+      const len = 50 + rnd() * 170, sp = 6.5 + rnd() * 1.5, sc = .8 + rnd() * .3;
+      for (let a = 0; a < len; a += sp) {
+        const ux = qx + a, px = ca * ux - sa * qy, pz = sa * ux + ca * qy;
+        if (px < G.x0 || px > gx1 || pz < G.z0 || pz > gz1) break;
+        if (isBuilt(px, pz) || urban.has(Math.floor(px / 20) + ',' + Math.floor(pz / 20)) || r.nearest(px, pz, 14)[0] < 12) continue;
+        if (rnd() < .07) continue; // gat in de rij
+        pop.add(px, th(px, pz), pz, sc * (.9 + rnd() * .2));
+      }
+    }
+    w.add(...pop.meshes);
   }
   if (berg) w.add(summitTower(d, r));
   w.add(...trees.meshes, ...bloom.meshes, ...lp.meshes);
