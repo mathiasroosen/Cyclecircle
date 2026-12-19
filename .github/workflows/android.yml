@@ -51,6 +51,14 @@ jobs:
             android/data/cauberg
           key: worlds-${{ hashFiles('sinttruiden.json', 'haspengouw.json', 'tongeren.json', 'muur.json', 'ronde.json', 'ventoux.json', 'huy.json', 'redoute.json', 'cauberg.json', 'tools/android_prep.py', 'tools/android_bld.py') }}
 
+      - name: Luchtfototegels uit de cache
+        if: steps.wcache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: /tmp/tiles
+          key: tiles-${{ github.run_id }}
+          restore-keys: tiles-
+
       - name: Werelden omzetten (Sint-Truiden, Haspengouw, klassiekers, Ventoux)
         if: steps.wcache.outputs.cache-hit != 'true'
         run: |

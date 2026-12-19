@@ -266,6 +266,18 @@ def build_mesh(bl):
     return np.array(pos, np.float32), np.array(nr, np.float32), np.array(uv, np.float32), np.array(col, np.float32)
 import android_bld
 blds = []
+_st = next((l for l in d.get('landuse', []) if l.get('c') == 'stadium' and 'stayen' in (l.get('n') or '').lower()), None)
+if _st is not None:  # het stadion zelf wordt in de app gebouwd (tribunes, veld, supporters)
+    _q = _st['p']
+    def _in(x, z):
+        ins = False; j = len(_q) - 1
+        for i in range(len(_q)):
+            if (_q[i][1] > z) != (_q[j][1] > z) and x < (_q[j][0] - _q[i][0]) * (z - _q[i][1]) / (_q[j][1] - _q[i][1] + 1e-12) + _q[i][0]: ins = not ins
+            j = i
+        return ins
+    n0 = len(d['buildings'])
+    d = dict(d, buildings=[b for b in d['buildings'] if not _in(*np.mean(b['p'], 0))])
+    print('gebouwen in het stadion weggelaten:', n0 - len(d['buildings']))
 for cl in android_bld.build(d, ground=lambda x, z: float(height(np.array([x]), np.array([z]))[0][0])):
     blds.append(dict(org=[float(v) for v in cl['org']], c=[float(v) for v in cl['c']],
                      s={str(k): dict(pos=put(v[0]), nrm=put(v[1]), uv=put(v[2]), col=put(v[3])) for k, v in cl['s'].items()}))
@@ -420,10 +432,57 @@ def hgrid(g, step):
 hb_f = hgrid(G, 12); hb_F = hgrid(F, 60)
 heights = dict(fine=put(hb_f), far=put(hb_F), gf=[G['x0'], G['z0'], G['s'], G['nx'], G['nz']], gF=[F['x0'], F['z0'], F['s'], F['nx'], F['nz']])
 open(OUT + '/mesh.bin', 'wb').write(blob.getvalue())
+# ---------- Stayen (stadion met supporters) ----------
+def frame_of(poly):
+    poly = np.array(poly, float); c0 = poly.mean(0); best = 0; ax = np.array([1.0, 0.0])
+    for i in range(len(poly)):
+        e = poly[(i + 1) % len(poly)] - poly[i]; l = np.hypot(*e)
+        if l > best: best = l; ax = e / l
+    pr = np.array([-ax[1], ax[0]]); u = (poly - c0) @ ax; v = (poly - c0) @ pr
+    cu, cv = (u.min() + u.max()) / 2, (v.min() + v.max()) / 2
+    return c0 + ax * cu + pr * cv, ax, u.max() - u.min(), v.max() - v.min()
+stadium = None
+st = next((l for l in d.get('landuse', []) if l.get('c') == 'stadium' and 'stayen' in (l.get('n') or '').lower()), None)
+if st is not None:
+    sc = np.array(st['p'], float).mean(0)
+    pitches = sorted(((np.hypot(*(np.array(l['p'], float).mean(0) - sc)), l) for l in d['landuse'] if l.get('c') == 'pitch'), key=lambda t: t[0])
+    if pitches and pitches[0][0] < 80:
+        c_, ax_, L_, B_ = frame_of(pitches[0][1]['p'])
+    else:
+        c_, ax_, L_, B_ = frame_of(st['p']); L_, B_ = min(L_, 105), min(B_, 68)
+    y0 = float(st.get('y') or height(np.array([c_[0]]), np.array([c_[1]]))[0][0])
+    srng = np.random.default_rng(4242); fans = []
+    spoly = np.array(st['p'], float)
+    def inpoly(x, z, q):
+        ins = False; j = len(q) - 1
+        for i in range(len(q)):
+            if (q[i][1] > z) != (q[j][1] > z) and x < (q[j][0] - q[i][0]) * (z - q[i][1]) / (q[j][1] - q[i][1] + 1e-12) + q[i][0]: ins = not ins
+            j = i
+        return ins
+    tries = 0
+    while len(fans) < 420 and tries < 20000:
+        tries += 1; a = srng.random() * 6.283; rr = max(L_, B_) / 2 + 28 + srng.random() * 55
+        x, z = c_[0] + math.cos(a) * rr, c_[1] + math.sin(a) * rr
+        if inpoly(x, z, spoly) or rtree.query((x, z))[0] < 3.2: continue
+        y = float(height(np.array([x]), np.array([z]))[0][0])
+        fans.append([x, y, z, math.atan2(c_[0] - x, c_[1] - z) + (srng.random() - .5) * 1.2])
+    # supporters langs het parcours bij het stadion
+    for i in range(0, len(P) - 1):
+        q0, q1 = P[i], P[i + 1]
+        if np.hypot(q0[0] - c_[0], q0[1] - c_[1]) > 260: continue
+        e = np.array([q1[0] - q0[0], q1[1] - q0[1]]); l = np.hypot(*e) or 1
+        for sd in (1, -1):
+            if srng.random() < .45: continue
+            off = 4.6 + srng.random() * 1.6
+            fx, fz = q0[0] - e[1] / l * off * sd, q0[1] + e[0] / l * off * sd
+            fans.append([fx, float(height(np.array([fx]), np.array([fz]))[0][0]), fz, math.atan2(c_[0] - q0[0], c_[1] - q0[1]) + srng.random() - .5])
+    stadium = dict(c=[float(c_[0]), float(c_[1])], ax=[float(ax_[0]), float(ax_[1])], L=float(L_), B=float(B_), y0=y0, fans=put(np.array(fans, np.float32)), nfans=len(fans))
+    print('stadion', stadium['c'], round(L_), round(B_), 'supporters', len(fans))
+
 meta = dict(name=d.get('name', ''), o=[o0, o1], KX=KX, KZ=KZ, credit=d.get('credit', '') + (' · ' + CREDITS[ORTHO] if ORTHO in CREDITS else ''),
             route=put(np.stack([P[:, 0], P[:, 2], P[:, 1]], 1).astype(np.float32)) if False else None,
             chunks=[{k: v for k, v in c.items()} for c in chunks], roads=roads, trees=tree_off, ntrees=len(trees), buildings=blds,
-            heights=heights, grass=grass_off, ngrass=len(grass), walls=wall_meshes, wp=[w for w in d['wp'] if w['i'] <= d.get('drawTo', 10 ** 9)], hairpins=[h for h in d.get('hairpins', []) if h[0] <= d.get('drawTo', 10 ** 9)], loop=LOOP, biome=d.get('biome') or 'vlaanderen', ortho=ORTHO, url=URL, bake=BAKE, cob=d.get('cob', []), streets=d['streets'])
+            heights=heights, grass=grass_off, ngrass=len(grass), walls=wall_meshes, wp=[w for w in d['wp'] if w['i'] <= d.get('drawTo', 10 ** 9)], hairpins=[h for h in d.get('hairpins', []) if h[0] <= d.get('drawTo', 10 ** 9)], loop=LOOP, biome=d.get('biome') or 'vlaanderen', ortho=ORTHO, url=URL, bake=BAKE, cob=d.get('cob', []), streets=d['streets'], stadium=stadium)
 # route apart (x, y, z)
 rp = np.stack([P[:, 0], P[:, 2], P[:, 1]], 1).astype(np.float32)
 open(OUT + '/route.bin', 'wb').write(rp.tobytes())

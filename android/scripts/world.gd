@@ -24,6 +24,7 @@ var _uv_cache := {}
 var _hi_chunks: Array = []        # [{mat, path, lo, center, state}]
 var sun: DirectionalLight3D
 var loop := false
+var stadium: CCStadium = null
 var alpine := true
 var ortho_url := ""
 var ortho_key := ""
@@ -84,6 +85,10 @@ func load_world(path: String, q: int) -> void:
 	progress.emit(0.85, "Gebouwen")
 	await get_tree().process_frame
 	_build_buildings()
+	if meta.get("stadium") != null:
+		stadium = CCStadium.new()
+		add_child(stadium)
+		stadium.build(meta["stadium"], _slice(meta["stadium"]["fans"]))
 	progress.emit(1.0, "Klaar")
 
 # ---------- licht en lucht ----------

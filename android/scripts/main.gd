@@ -28,6 +28,12 @@ const BOTS := [["Kanarie", 2.2, Color(1.0, 0.83, 0.0)], ["Haspengouwer", 2.8, Co
 var bots_on := true
 var bots: Array = []
 var drafting := false
+# matchdag op Stayen (gesimuleerde match: 1 speelminuut = 8 s)
+var mt := {"min": 0, "home": 0, "away": 0, "goal_at": -99.0, "last": "", "offset": 0.0}
+var _crowd: AudioStreamPlayer
+var _fx: AudioStreamPlayer
+var _chant_t := 12.0
+var _welcomed := false
 var _t := 0.0
 var wo := CCWorkout.new()
 var wo_id := ""
@@ -312,6 +318,8 @@ func _build_ui() -> void:
 	sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row3.add_child(sb)
 	row3.add_child(_button("Mijn ritten", _show_rides, 22))
+	if _has_world("sinttruiden"):
+		v.add_child(_button("Matchdag op Stayen (Sint-Truiden, vlak voor het stadion)", _go_stayen, 20))
 	ble_log = _label("", 13, Color(0.55, 0.6, 0.66))
 	ble_log.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ble_log.custom_minimum_size = Vector2(600, 0)
@@ -455,10 +463,25 @@ func _build_ui() -> void:
 	gen.buffer_length = 0.3
 	_beep_player.stream = gen
 	add_child(_beep_player)
+	_crowd = AudioStreamPlayer.new()
+	var cs: AudioStreamWAV = load("res://snd/crowd.wav")
+	cs.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	cs.loop_begin = 0
+	cs.loop_end = cs.data.size() / 2
+	_crowd.stream = cs
+	add_child(_crowd)
+	_fx = AudioStreamPlayer.new()
+	add_child(_fx)
 	var voices := DisplayServer.tts_get_voices_for_language("nl")
 	if voices.size() > 0:
 		_voice = voices[0]
 	_pick_world(world_id)
+
+var start_at := 0.0
+func _go_stayen() -> void:
+	_pick_world("sinttruiden")
+	start_at = 4350.0
+	_start_ride()
 
 func _has_world(id: String) -> bool:
 	return FileAccess.file_exists("res://data/%s/meta.json" % id)
@@ -584,7 +607,8 @@ func _start_ride() -> void:
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if quality == 0 else Viewport.SCALING_3D_MODE_BILINEAR
 	vp.scaling_3d_scale = [0.7, 0.9, 1.0][quality]
 	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][quality]
-	dist = maxf(0.0, shot_at)
+	dist = maxf(0.0, shot_at) if shot_at >= 0.0 else start_at
+	start_at = 0.0
 	for i in bots.size():
 		bots[i]["dist"] = dist + 25.0 + i * 30.0
 		bots[i]["speed"] = 0.0
@@ -604,6 +628,8 @@ func _start_ride() -> void:
 	wo_panel.visible = wo.active()
 	_toast_t = 0.0
 	toast_lbl.text = ""
+	_welcomed = false
+	mt = {"min": 0, "home": 0, "away": 0, "goal_at": -99.0, "last": "", "offset": randf_range(10.0, 60.0) * 8.0}
 	profile.setup(world)
 	heading = _dir_at(dist)
 	_update_rider(0.0)
@@ -660,6 +686,8 @@ func _show_rides() -> void:
 
 func _quit_ride() -> void:
 	_save_ride()
+	_crowd.stop()
+	_fx.stop()
 	riding = false
 	paused = false
 	pause_panel.visible = false
@@ -778,6 +806,11 @@ func _update_rider(dt: float) -> void:
 		3:
 			cp = p + Vector3(0, 700, 1)
 			target_look = p
+		4:
+			# testbeeld van het stadion
+			var sc: Vector2 = world.stadium.center if world.stadium else Vector2(p.x, p.z)
+			cp = Vector3(sc.x + 90, world.height_at(sc.x, sc.y) + 70, sc.y + 150)
+			target_look = Vector3(sc.x, world.height_at(sc.x, sc.y), sc.y)
 		_:
 			cp = p - heading * 9.0 + right * 3.5 + Vector3(0, 4.0, 0)
 			cp.y = maxf(cp.y, world.height_at(cp.x, cp.z) + 2.0)
@@ -822,6 +855,72 @@ func _process(dt: float) -> void:
 		world.update_streaming(cam.global_position)
 	_update_hud()
 	_workout_feedback(dt)
+	_matchday(dt)
+
+func _play(name: String, db := 0.0) -> void:
+	_fx.stream = load("res://snd/%s.wav" % name)
+	_fx.volume_db = db
+	_fx.play()
+
+func _score_text() -> String:
+	var m: int = mt["min"]
+	return "STVV %d - %d Bezoekers  ·  %s" % [mt["home"], mt["away"], "rust" if m == 45 else "einde" if m > 90 else str(m) + "'"]
+
+func _matchday(dt: float) -> void:
+	if world == null or world.stadium == null:
+		if _crowd.playing:
+			_crowd.stop()
+		return
+	var p := rider.global_position
+	var sd := Vector2(p.x, p.z).distance_to(world.stadium.center)
+	var m := int((_t + mt["offset"]) / 8.0) % 100
+	if m < int(mt["min"]):
+		mt["home"] = 0
+		mt["away"] = 0
+	var near := sd < 600.0
+	if m != int(mt["min"]):
+		mt["min"] = m
+		if m > 2 and m <= 90 and _t - mt["goal_at"] > 60.0:
+			var r := randf()
+			if r < 0.035 or (near and r < 0.12 and mt["home"] == 0):
+				_goal("home", near)
+			elif r < 0.047:
+				_goal("away", near)
+	var excite := maxf(0.0, 1.0 - (_t - mt["goal_at"]) / 14.0) if mt["last"] == "home" else 0.0
+	world.stadium.set_excite(excite)
+	world.stadium.set_score("STVV %d - %d" % [mt["home"], mt["away"]])
+	# geluid: geroezemoes luider naarmate je dichterbij komt
+	var vol := -6.0 - clampf((sd - 120.0) / 600.0, 0.0, 1.0) * 40.0 + excite * 6.0
+	if sd < 900.0 and not paused:
+		if not _crowd.playing:
+			_crowd.play()
+		_crowd.volume_db = vol
+	elif _crowd.playing:
+		_crowd.stop()
+	if near:
+		if not _welcomed and sd < 400.0:
+			_welcomed = true
+			_say("Welkom op Stayen. Allez Kanaries!")
+			_toast("Matchdag op Stayen! " + _score_text(), 5.0)
+		_chant_t -= dt
+		if _chant_t <= 0.0 and not _fx.playing:
+			_chant_t = randf_range(18.0, 34.0)
+			_play("chant", vol + 2.0)
+		lbl["street"].text = "Stayen  ·  " + _score_text()
+
+func _goal(side: String, near: bool) -> void:
+	mt[side] += 1
+	mt["goal_at"] = _t
+	mt["last"] = side
+	if not near:
+		return
+	if side == "home":
+		_play("goal", 0.0)
+		_toast("GOAL voor STVV! %d - %d" % [mt["home"], mt["away"]], 4.0)
+		_say("Goal voor STVV!")
+	else:
+		_play("groan", -4.0)
+		_toast("Tegendoelpunt… %d - %d. Kom op Kanaries!" % [mt["home"], mt["away"]], 3.5)
 
 func _toast(t: String, secs := 4.0) -> void:
 	toast_lbl.text = t
