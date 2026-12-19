@@ -20,6 +20,7 @@ import android.bluetooth.le.ScanSettings;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.location.LocationManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -70,6 +71,7 @@ public class CyclecircleBle extends GodotPlugin {
     private volatile int hr = 0;
     private volatile long pAt = 0, cAt = 0, hrAt = 0;
     private int lastRev = -1, lastT = -1;
+    private int retries = 0;
     private long lastCrankAt = 0;
 
     private static UUID uuid16(int v) {
@@ -129,6 +131,14 @@ public class CyclecircleBle extends GodotPlugin {
         if (adapter == null) {
             setState("error", "Deze tablet heeft geen Bluetooth.");
             return false;
+        }
+        if (Build.VERSION.SDK_INT < 31) {
+            try {
+                LocationManager lm = (LocationManager) a.getSystemService(Context.LOCATION_SERVICE);
+                boolean on = lm != null && (Build.VERSION.SDK_INT >= 28 ? lm.isLocationEnabled() : lm.isProviderEnabled(LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER));
+                if (!on) log("Locatie staat uit: op deze Android-versie vindt zoeken dan geen toestellen.");
+                if (!on) msg = "Zet Locatie aan (nodig om Bluetooth-toestellen te vinden op deze tablet).";
+            } catch (Exception ignored) { }
         }
         if (!adapter.isEnabled()) {
             try {
@@ -201,6 +211,7 @@ public class CyclecircleBle extends GodotPlugin {
             return;
         }
         synchronized (this) { devices.clear(); }
+        addKnownDevices();
         ScanSettings s = new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build();
         try {
             scanner.startScan(null, s, scanCb);
@@ -209,6 +220,34 @@ public class CyclecircleBle extends GodotPlugin {
             main.postDelayed(this::stopScan, 25000);
         } catch (Exception e) {
             setState("error", "Zoeken mislukt: " + e.getMessage());
+        }
+    }
+
+    /** Toestellen die al verbonden of gekoppeld zijn, adverteren vaak niet meer: die tonen we ook. */
+    private void addKnownDevices() {
+        Activity a = getActivity();
+        if (a == null || adapter == null) return;
+        try {
+            BluetoothManager bm = (BluetoothManager) a.getSystemService(Context.BLUETOOTH_SERVICE);
+            List<BluetoothDevice> list = new ArrayList<>();
+            if (bm != null) list.addAll(bm.getConnectedDevices(BluetoothProfile.GATT));
+            list.addAll(adapter.getBondedDevices());
+            for (BluetoothDevice d : list) {
+                String name = "";
+                try { name = d.getName() == null ? "" : d.getName(); } catch (Exception ignored) { }
+                String n = name.toLowerCase();
+                boolean bike = n.startsWith("haoboo") || n.startsWith("sense") || n.contains("bike") || n.contains("csc");
+                JSONObject o = new JSONObject();
+                o.put("a", d.getAddress());
+                o.put("n", name);
+                o.put("r", -1);
+                o.put("bike", bike ? 1 : 0);
+                o.put("known", 1);
+                synchronized (this) { if (!devices.containsKey(d.getAddress())) devices.put(d.getAddress(), o); }
+            }
+            log("Bekende toestellen: " + list.size());
+        } catch (Exception e) {
+            log("Bekende toestellen lezen mislukt: " + e.getMessage());
         }
     }
 
@@ -235,6 +274,7 @@ public class CyclecircleBle extends GodotPlugin {
     @UsedByGodot
     public void connectDevice(String address) {
         targetAddress = address;
+        retries = 0;
         wantConnected = true;
         if (!ensureReady()) return;
         stopScan();
@@ -250,7 +290,13 @@ public class CyclecircleBle extends GodotPlugin {
             BluetoothDevice d = adapter.getRemoteDevice(targetAddress);
             try { deviceName = d.getName() != null ? d.getName() : ""; } catch (Exception ignored) { }
             setState("connecting", "Verbinden met " + (deviceName.isEmpty() ? targetAddress : deviceName) + "…");
-            gatt = d.connectGatt(a, false, gattCb, BluetoothDevice.TRANSPORT_LE);
+            main.post(() -> {
+                try {
+                    gatt = d.connectGatt(a, false, gattCb, BluetoothDevice.TRANSPORT_LE);
+                } catch (Exception e) {
+                    setState("error", "Verbinden mislukt: " + e.getMessage());
+                }
+            });
         } catch (Exception e) {
             setState("error", "Verbinden mislukt: " + e.getMessage());
         }
@@ -274,9 +320,23 @@ public class CyclecircleBle extends GodotPlugin {
     private final BluetoothGattCallback gattCb = new BluetoothGattCallback() {
         @Override
         public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
+            log("Verbindingsstatus " + newState + " (code " + status + ")");
+            if (status != BluetoothGatt.GATT_SUCCESS && newState != BluetoothProfile.STATE_CONNECTED) {
+                try { g.close(); } catch (Exception ignored) { }
+                if (g == gatt) gatt = null;
+                retries++;
+                if (wantConnected && retries <= 4) {
+                    setState("connecting", "Opnieuw proberen (" + retries + "/4)… fout " + status);
+                    main.postDelayed(() -> { if (wantConnected) doConnect(); }, 1200L * retries);
+                } else {
+                    setState("error", "Verbinden lukt niet (fout " + status + "). Staat de fiets aan en is hij niet verbonden met een andere app of Chrome?");
+                }
+                return;
+            }
             if (newState == BluetoothProfile.STATE_CONNECTED) {
+                retries = 0;
                 log("GATT verbonden, diensten zoeken");
-                g.discoverServices();
+                main.postDelayed(() -> { try { g.discoverServices(); } catch (Exception e) { log("Diensten zoeken mislukt: " + e); } }, 600);
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 setState("disconnected", "Verbinding verbroken" + (wantConnected ? ", opnieuw proberen…" : "."));
                 if (wantConnected) main.postDelayed(() -> { if (wantConnected) doConnect(); }, 2500);

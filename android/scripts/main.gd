@@ -41,6 +41,8 @@ var hud: Control
 var lbl := {}
 var dev_box: VBoxContainer
 var bike_status: Label
+var ble_log: Label
+var _auto_tried := false
 var profile: Control
 var pause_panel: Control
 var finish_panel: Control
@@ -188,6 +190,10 @@ func _build_ui() -> void:
 	weight_spin.value_changed.connect(func(x): weight = x; _save_settings())
 	row.add_child(weight_spin)
 	v.add_child(_button("Start de klim", _start_ride, 26, true))
+	ble_log = _label("", 13, Color(0.55, 0.6, 0.66))
+	ble_log.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ble_log.custom_minimum_size = Vector2(600, 0)
+	v.add_child(ble_log)
 	if not ble.available():
 		v.add_child(_label("Bluetooth werkt alleen in de Android-app. Hier kan je de demo rijden.", 15, Color(0.6, 0.65, 0.7)))
 	# --- laden ---
@@ -307,8 +313,9 @@ func _overlay(title: String, items: Array) -> Control:
 
 func _on_scan() -> void:
 	if not ble.available():
-		bike_status.text = "Bluetooth werkt alleen in de Android-app."
+		bike_status.text = "Bluetooth werkt alleen in de Android-app (plugin niet geladen)."
 		return
+	_auto_tried = false
 	ble.demo = false
 	ble.scan()
 	bike_status.text = "Fiets zoeken… (trap even zodat hij wakker wordt)"
@@ -341,6 +348,8 @@ func _refresh_devices() -> void:
 		var t := (n if n != "" else "Onbekend toestel") + "   (" + str(d.get("r", "")) + " dBm)"
 		if int(d.get("bike", 0)) == 1:
 			t = "Fiets · " + t
+		if int(d.get("known", 0)) == 1:
+			t = t.replace("(-1 dBm)", "(gekoppeld)")
 		dev_box.add_child(_button(t, func(): _connect(a, n), 18))
 
 # ---------------- rit ----------------
@@ -503,6 +512,16 @@ func _update_rider(dt: float) -> void:
 func _process(dt: float) -> void:
 	if home.visible and ble.available():
 		_refresh_devices()
+		var lg: Array = ble.state.get("log", [])
+		ble_log.text = "Bluetooth-logboek:\n" + "\n".join(lg.slice(maxi(0, lg.size() - 6))) if lg.size() > 0 else ""
+		# de Sense-fiets (HaoBoo) meteen verbinden zodra hij gevonden is
+		if not _auto_tried and not ble.connected and str(ble.state.get("st", "")) == "scanning":
+			for d in ble.devices:
+				var nm := str(d.get("n", "")).to_lower()
+				if nm.begins_with("haoboo") or nm.begins_with("sense"):
+					_auto_tried = true
+					_connect(str(d.get("a", "")), str(d.get("n", "")))
+					break
 		if ble.connected:
 			bike_status.text = "Fiets: verbonden met " + str(ble.state.get("name", "")) + "  ·  " + str(int(ble.power)) + " W  ·  " + str(int(ble.cadence)) + " rpm"
 		elif ble.status_text != "":
