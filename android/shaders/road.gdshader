@@ -3,6 +3,8 @@ render_mode cull_disabled, diffuse_burley;
 
 uniform sampler2D asphalt : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D detail : filter_linear_mipmap, repeat_enable;
+uniform sampler2D cobble : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float cob = 0.0;
 
 varying vec3 wpos;
 void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
@@ -27,6 +29,11 @@ void fragment() {
 	float wear = smoothstep(0.25, 0.6, fine.r + big.b * 0.4);
 	float paint = clamp(edge + mid, 0.0, 1.0) * wear;
 	c = mix(c, vec3(0.8, 0.8, 0.77), paint * 0.9);
+	if (cob > 0.5) {
+		vec3 k = texture(cobble, vec2(u * 3.5, v * 1.9)).rgb;
+		c = k * (0.85 + big.r * 0.3);
+		paint = 0.0;
+	}
 	// berm: grind en aarde, loopt uit in het terrein
 	float shoulder = 1.0 - smoothstep(-0.005, 0.01, u) + smoothstep(0.99, 1.005, u);
 	vec3 grit = vec3(0.5, 0.46, 0.4) * (0.7 + fine.g * 0.6);

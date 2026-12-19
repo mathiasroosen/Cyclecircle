@@ -23,6 +23,14 @@ var _idx_cache := {}
 var _uv_cache := {}
 var _hi_chunks: Array = []        # [{mat, path, lo, center, state}]
 var sun: DirectionalLight3D
+var loop := false
+var alpine := true
+var ortho_url := ""
+var ortho_key := ""
+var _remote: Array = []      # [{mat, z, x, y, center, level}] luchtfoto's die we van internet halen
+var _http: Array = []
+var _tile_jobs: Array = []   # wachtrij van tegels
+var _tile_busy := {}
 var env: Environment
 
 func _slice(r: Array) -> PackedByteArray:
@@ -43,6 +51,10 @@ func load_world(path: String, q: int) -> void:
 			s += Vector2(b.x - a.x, b.z - a.z).length()
 		route_s[i] = s
 	length = s
+	loop = bool(meta.get("loop", false))
+	alpine = str(meta.get("biome", "")) in ["alpen", "berg"]
+	ortho_url = str(meta.get("url", ""))
+	ortho_key = str(meta.get("ortho", "x"))
 	var hm: Dictionary = meta["heights"]
 	_hf = _u16(_slice(hm["fine"]))
 	_hF = _u16(_slice(hm["far"]))
@@ -181,6 +193,8 @@ func _build_chunk(c: Dictionary) -> void:
 		mat.set_shader_parameter("has_ortho", 0.0)
 	var b: Array = c["b"]
 	var center := Vector3((b[0] + b[2]) * 0.5, (c["ymin"] + c["ymax"]) * 0.5, (b[1] + b[3]) * 0.5)
+	if int(c.get("remote", 0)) == 1 and ortho_url != "":
+		_remote.append({"mat": mat, "z": int(c["z"]), "x": int(c["x"]), "y": int(c["y"]), "center": center, "level": 0, "hi": hi})
 	if hi and t:
 		_hi_chunks.append({"mat": mat, "path": dir + "/ortho/" + name + ".jpg", "lo": t, "center": center, "state": 0})
 	var n := int(c["n"])
@@ -205,6 +219,11 @@ func _build_chunk(c: Dictionary) -> void:
 		add_child(mi2)
 
 func streaming_busy() -> bool:
+	if not _tile_jobs.is_empty() or not _tile_busy.is_empty():
+		return true
+	for r in _remote:
+		if int(r["level"]) == 1:
+			return true
 	for h in _hi_chunks:
 		if int(h["state"]) == 1:
 			return true
@@ -212,6 +231,7 @@ func streaming_busy() -> bool:
 
 ## Scherpe luchtfoto's in de buurt van de camera laden, verre weer vrijgeven.
 func update_streaming(cam: Vector3) -> void:
+	_update_remote(cam)
 	for h in _hi_chunks:
 		var c: Vector3 = h["center"]
 		var d := Vector2(c.x - cam.x, c.z - cam.z).length()
@@ -232,12 +252,124 @@ func update_streaming(cam: Vector3) -> void:
 					h["mat"].set_shader_parameter("ortho", h["lo"])
 					h["state"] = 0
 
+# ---------- luchtfoto's van internet (Vlaanderen, Frankrijk) ----------
+func _tile_url(z: int, x: int, y: int) -> String:
+	return ortho_url.replace("{z}", str(z)).replace("{x}", str(x)).replace("{y}", str(y))
+
+func _tile_path(z: int, x: int, y: int) -> String:
+	return "user://tiles/%s/%d_%d_%d.img" % [ortho_key, z, x, y]
+
+func _update_remote(cam: Vector3) -> void:
+	if _remote.is_empty():
+		return
+	if _http.is_empty():
+		DirAccess.make_dir_recursive_absolute("user://tiles/" + ortho_key)
+		for i in 6:
+			var h := HTTPRequest.new()
+			h.timeout = 20.0
+			add_child(h)
+			_http.append(h)
+	# eerst een grove foto voor elk stuk, daarna scherpe rond de camera (dichtstbijzijnde eerst)
+	var list := _remote.duplicate()
+	list.sort_custom(func(a, b): return _d2(a["center"], cam) < _d2(b["center"], cam))
+	for r in list:
+		var d := sqrt(_d2(r["center"], cam))
+		var lv := int(r["level"])
+		if lv == 0:
+			r["level"] = 1
+			_request_chunk(r, int(r["z"]), 1)
+		elif lv == 2 and bool(r["hi"]) and d < HI_NEAR:
+			r["level"] = 3
+			_request_chunk(r, int(r["z"]) + 2, 4)
+		elif lv == 4 and d > HI_FAR:
+			r["level"] = 1
+			_request_chunk(r, int(r["z"]), 1)
+	_pump_tiles()
+
+func _d2(c: Vector3, cam: Vector3) -> float:
+	return (c.x - cam.x) * (c.x - cam.x) + (c.z - cam.z) * (c.z - cam.z)
+
+func _request_chunk(r: Dictionary, z: int, m: int) -> void:
+	var job := {"r": r, "z": z, "m": m, "tiles": {}, "left": m * m}
+	for i in m:
+		for j in m:
+			var key := Vector3i(r["x"] * m + i, r["y"] * m + j, z)
+			var path := _tile_path(z, key.x, key.y)
+			if FileAccess.file_exists(path):
+				job["tiles"][Vector2i(i, j)] = FileAccess.get_file_as_bytes(path)
+				job["left"] -= 1
+			else:
+				_tile_jobs.append({"job": job, "i": i, "j": j, "z": z, "x": key.x, "y": key.y})
+	if int(job["left"]) == 0:
+		_finish_chunk(job)
+
+func _pump_tiles() -> void:
+	for h in _http:
+		if _tile_jobs.is_empty():
+			return
+		if _tile_busy.has(h):
+			continue
+		var t: Dictionary = _tile_jobs.pop_front()
+		_tile_busy[h] = t
+		var cb := func(result: int, code: int, _hd: PackedStringArray, body: PackedByteArray):
+			_tile_busy.erase(h)
+			var job: Dictionary = t["job"]
+			if result == HTTPRequest.RESULT_SUCCESS and code == 200 and body.size() > 800:
+				var f := FileAccess.open(_tile_path(t["z"], t["x"], t["y"]), FileAccess.WRITE)
+				if f:
+					f.store_buffer(body)
+					f.close()
+				job["tiles"][Vector2i(t["i"], t["j"])] = body
+			job["left"] -= 1
+			if int(job["left"]) <= 0:
+				_finish_chunk(job)
+			_pump_tiles()
+		for c in h.request_completed.get_connections():
+			h.request_completed.disconnect(c["callable"])
+		h.request_completed.connect(cb, CONNECT_ONE_SHOT)
+		if h.request(_tile_url(t["z"], t["x"], t["y"])) != OK:
+			_tile_busy.erase(h)
+
+func _decode(b: PackedByteArray) -> Image:
+	var img := Image.new()
+	if img.load_jpg_from_buffer(b) != OK:
+		if img.load_png_from_buffer(b) != OK:
+			if img.load_webp_from_buffer(b) != OK:
+				return null
+	img.convert(Image.FORMAT_RGB8)
+	return img
+
+func _finish_chunk(job: Dictionary) -> void:
+	var r: Dictionary = job["r"]
+	var m: int = job["m"]
+	var out := Image.create(256 * m, 256 * m, false, Image.FORMAT_RGB8)
+	var got := 0
+	for key in job["tiles"]:
+		var img := _decode(job["tiles"][key])
+		if img == null:
+			continue
+		if img.get_width() != 256:
+			img.resize(256, 256)
+		out.blit_rect(img, Rect2i(0, 0, 256, 256), Vector2i(key.x * 256, key.y * 256))
+		got += 1
+	if got == 0:
+		r["level"] = 9
+		return
+	out.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(out)
+	r["mat"].set_shader_parameter("ortho", tex)
+	r["mat"].set_shader_parameter("has_ortho", 1.0)
+	r["level"] = 4 if m > 1 else 2
+
 # ---------- weg ----------
 func _build_roads() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://shaders/road.gdshader")
 	mat.set_shader_parameter("asphalt", preload("res://tex/asphalt.png"))
 	mat.set_shader_parameter("detail", detail_tex)
+	var cobmat := mat.duplicate()
+	cobmat.set_shader_parameter("cob", 1.0)
+	cobmat.set_shader_parameter("cobble", preload("res://tex/cobble.webp"))
 	for r in meta["roads"]:
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
@@ -254,7 +386,7 @@ func _build_roads() -> void:
 		var mi := MeshInstance3D.new()
 		mi.position = Vector3(r["org"][0], r["org"][1], r["org"][2])
 		mi.mesh = m
-		mi.material_override = mat
+		mi.material_override = cobmat if int(r.get("cob", 0)) == 1 else mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.visibility_range_end = 5000.0
 		add_child(mi)
@@ -367,7 +499,8 @@ func _build_trees() -> void:
 	var step := maxi(1, int(ceil(float(n) / limit)))
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://shaders/tree.gdshader")
-	mat.set_shader_parameter("atlas", preload("res://tex/spruce.png"))
+	mat.set_shader_parameter("atlas", preload("res://tex/spruce.png") if alpine else preload("res://tex/broadleaf.png"))
+	var wmul := 1.0 if alpine else 1.5
 	var mesh := _tree_mesh()
 	var cells := {}
 	var i := 0
@@ -392,7 +525,7 @@ func _build_trees() -> void:
 		for k in list.size():
 			var j: int = list[k]
 			var h: float = data[j * 4 + 3] * 1.08
-			var w := h * rng.randf_range(0.85, 1.1)
+			var w := h * rng.randf_range(0.85, 1.1) * wmul
 			var bas := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(w, h, w))
 			mm.set_instance_transform(k, Transform3D(bas, Vector3(data[j * 4], data[j * 4 + 1] - 0.4, data[j * 4 + 2]) - cen))
 			mm.set_instance_custom_data(k, Color(float(rng.randi() % 4), rng.randf(), 0, 0))
@@ -405,30 +538,37 @@ func _build_trees() -> void:
 		add_child(mmi)
 
 # ---------- gebouwen ----------
+const FACADE_TEX := ["brick1", "brick2", "plaster1", "plaster2", "stone", "shop", "house", "roof"]
 func _build_buildings() -> void:
-	var mat := ShaderMaterial.new()
-	mat.shader = preload("res://shaders/building.gdshader")
-	mat.set_shader_parameter("detail", detail_tex)
+	var mats := []
+	for i in FACADE_TEX.size():
+		var m := ShaderMaterial.new()
+		m.shader = preload("res://shaders/facade.gdshader")
+		m.set_shader_parameter("tex", load("res://tex/fac/%s.webp" % FACADE_TEX[i]))
+		m.set_shader_parameter("has_mask", 0.0 if i == 4 or i == 7 else 1.0)
+		m.set_shader_parameter("rough", 0.8 if i == 7 else 0.88)
+		mats.append(m)
 	for b in meta["buildings"]:
-		var arr := []
-		arr.resize(Mesh.ARRAY_MAX)
-		var pos := _slice(b["pos"]).to_vector3_array()
-		var roof := _slice(b["roof"]).to_float32_array()
-		var col := PackedColorArray()
-		col.resize(roof.size())
-		for i in roof.size():
-			col[i] = Color(roof[i], 0, 0)
-		arr[Mesh.ARRAY_VERTEX] = pos
-		arr[Mesh.ARRAY_NORMAL] = _slice(b["nrm"]).to_vector3_array()
-		arr[Mesh.ARRAY_TEX_UV] = _slice(b["uv"]).to_vector2_array()
-		arr[Mesh.ARRAY_COLOR] = col
+		if not b.has("s"):
+			continue
 		var m := ArrayMesh.new()
-		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var surf_mats := []
+		for k in b["s"]:
+			var sd: Dictionary = b["s"][k]
+			var arr := []
+			arr.resize(Mesh.ARRAY_MAX)
+			var col := _slice(sd["col"]).to_color_array()
+			arr[Mesh.ARRAY_VERTEX] = _slice(sd["pos"]).to_vector3_array()
+			arr[Mesh.ARRAY_NORMAL] = _slice(sd["nrm"]).to_vector3_array()
+			arr[Mesh.ARRAY_TEX_UV] = _slice(sd["uv"]).to_vector2_array()
+			arr[Mesh.ARRAY_COLOR] = col
+			m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+			m.surface_set_material(m.get_surface_count() - 1, mats[int(k)])
 		var mi := MeshInstance3D.new()
 		mi.position = Vector3(b["org"][0], b["org"][1], b["org"][2])
 		mi.mesh = m
-		mi.material_override = mat
-		mi.visibility_range_end = 6000.0
+		mi.visibility_range_end = 2500.0 if not alpine else 6000.0
+		mi.visibility_range_end_margin = 150.0
 		add_child(mi)
 
 # ---------- hoogte ----------
@@ -481,7 +621,7 @@ func idx_at(d: float) -> int:
 	return lo
 
 func pos_at(d: float) -> Vector3:
-	d = clampf(d, 0.0, length)
+	d = fposmod(d, length) if loop else clampf(d, 0.0, length)
 	var i := idx_at(d)
 	var j := mini(i + 1, route.size() - 1)
 	var seg := route_s[j] - route_s[i]

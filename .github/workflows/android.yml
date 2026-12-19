@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'android/**'
+      - 'tools/android_*.py'
       - '.github/workflows/android.yml'
   workflow_dispatch:
 
@@ -21,7 +22,7 @@ env:
 jobs:
   apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
 
@@ -29,6 +30,35 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Wereld-data uit de cache
+        id: wcache
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/data/sinttruiden
+            android/data/haspengouw
+            android/data/tongeren
+            android/data/muur
+            android/data/ronde
+            android/data/ventoux
+            android/data/huy
+            android/data/redoute
+            android/data/cauberg
+          key: worlds-${{ hashFiles('sinttruiden.json', 'haspengouw.json', 'tongeren.json', 'muur.json', 'ronde.json', 'ventoux.json', 'huy.json', 'redoute.json', 'cauberg.json', 'tools/android_prep.py', 'tools/android_bld.py') }}
+
+      - name: Werelden omzetten (Sint-Truiden, Haspengouw, klassiekers, Ventoux)
+        if: steps.wcache.outputs.cache-hit != 'true'
+        run: |
+          pip install -q numpy scipy pillow mapbox-earcut
+          printf "%s\n" sinttruiden haspengouw tongeren muur ronde ventoux huy redoute cauberg | \
+            xargs -P 5 -I{} sh -c 'python3 tools/android_prep.py {}.json android/data/{} > /tmp/prep_{}.log 2>&1 || { cat /tmp/prep_{}.log; exit 1; }'
+          tail -n 2 /tmp/prep_*.log
+          du -sh android/data/*
 
       - name: Bluetooth-plugin bouwen (AAR)
         working-directory: android/plugin

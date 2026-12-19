@@ -12,6 +12,10 @@ config/quit_on_go_back=false
 boot_splash/bg_color=Color(0.06, 0.08, 0.11, 1)
 boot_splash/show_image=false
 
+[audio]
+
+general/text_to_speech=true
+
 [display]
 
 window/size/viewport_width=1280

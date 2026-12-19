@@ -163,3 +163,31 @@ gx = (np.roll(hgt, -1, 1) - np.roll(hgt, 1, 1)) * 3; gy = (np.roll(hgt, -1, 0) -
 nm = np.stack([-gx, gy, np.ones_like(gx)], -1); nm /= np.linalg.norm(nm, axis=-1, keepdims=True)
 Image.fromarray(((nm * .5 + .5) * 255).astype(np.uint8)).save(f'{OUT}/stonewall_n.png')
 print('muur ok')
+
+# ---- loofbomen-atlas: 4 varianten, ronde wollige kruinen ----
+W, H = 256, 512
+atlas = Image.new('RGBA', (W * 4, H), (0, 0, 0, 0))
+for v in range(4):
+    im = Image.new('RGBA', (W, H), (0, 0, 0, 0)); dr = ImageDraw.Draw(im)
+    cx = W / 2; base = [(52, 74, 32), (60, 82, 36), (46, 66, 30), (66, 84, 40)][v]
+    dr.polygon([(cx - 7, H), (cx + 7, H), (cx + 4, H * .45), (cx - 4, H * .45)], fill=(78, 62, 48, 255))
+    for k in range(6):  # takken
+        a = random.uniform(-1.2, 1.2); dr.line([(cx, H * random.uniform(.5, .7)), (cx + math.sin(a) * 70, H * random.uniform(.3, .45))], fill=(70, 56, 44, 255), width=4)
+    crown_top = 10 + v * 6; crown_bot = H * random.uniform(.74, .82)
+    for k in range(3400):
+        t = random.random(); y = crown_top + (crown_bot - crown_top) * t
+        half = math.sqrt(max(0, 1 - (2 * t - 1) ** 2)) ** .7 * (W * .47) * (0.8 + 0.2 * random.random())
+        x = cx + random.uniform(-half, half)
+        r_ = random.uniform(3, 7)
+        light = 0.6 + 0.7 * (1 - t) * 0.6 + 0.35 * (1 - abs(x - cx) / (W * .5)) * 0 + random.uniform(-.15, .2)
+        light *= 1.1 if x < cx else 0.9
+        c = tuple(int(min(255, b * light)) for b in base) + (255,)
+        dr.ellipse([x - r_, y - r_ * .8, x + r_, y + r_ * .8], fill=c)
+    a = np.asarray(im).astype(np.float32); a[..., 3] = np.where(a[..., 3] > 0, 255, 0)
+    atlas.paste(Image.fromarray(a.astype(np.uint8)), (v * W, 0))
+a = np.asarray(atlas).astype(np.float32); al = a[..., 3:] / 255
+blur = np.asarray(Image.fromarray(a[..., :3].astype(np.uint8)).filter(ImageFilter.GaussianBlur(6))).astype(np.float32)
+wb = np.asarray(Image.fromarray((al[..., 0] * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(6))).astype(np.float32)[..., None] / 255
+a[..., :3] = a[..., :3] * al + np.clip(blur / np.maximum(wb, 1e-3), 0, 255) * (1 - al)
+Image.fromarray(a.astype(np.uint8)).save(f'{OUT}/broadleaf.png')
+print('loof ok')

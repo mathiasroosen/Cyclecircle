@@ -4,7 +4,39 @@ extends Node
 const WorldScript := preload("res://scripts/world.gd")
 const RiderScript := preload("res://scripts/rider.gd")
 const BleScript := preload("res://scripts/ble.gd")
-const WORLD_DIR := "res://data/stelvio"
+## Werelden: map, titel, korte uitleg, rondje of klim
+const WORLDS := [
+	["stelvio", "Passo dello Stelvio", "Prato → Passo · 24,3 km · 1.850 hm · LiDAR, luchtfoto's en 30.000 echte bomen", "Echte bergen"],
+	["ventoux", "Mont Ventoux", "Bédoin → top en terug · 54 km · IGN-luchtfoto's", "Echte bergen"],
+	["sinttruiden", "Sint-Truiden", "Rondje van 6,9 km langs Grote Markt en Stayen · gebouwen met echte daken (LiDAR)", "Haspengouw"],
+	["haspengouw", "Haspengouw", "Lus van 44,6 km door de fruitstreek", "Haspengouw"],
+	["tongeren", "Sint-Truiden – Tongeren", "49,8 km naar de oudste stad van België en terug", "Haspengouw"],
+	["muur", "Muur van Geraardsbergen", "Lus van 2,2 km over de kasseien naar de kapel", "Klassiekers"],
+	["ronde", "Ronde van Vlaanderen", "34,7 km met Oude Kwaremont en Paterberg", "Klassiekers"],
+	["huy", "Mur de Huy", "5,4 km · de muur van de Waalse Pijl", "Klassiekers"],
+	["redoute", "La Redoute", "7,3 km · Luik–Bastenaken–Luik", "Klassiekers"],
+	["cauberg", "Cauberg", "6,8 km · Valkenburg, Amstel Gold Race", "Klassiekers"],
+]
+var world_id := "stelvio"
+var world_btns := {}
+var title_lbl: Label
+var sub_lbl: Label
+var load_title: Label
+var laps := 0
+var wo := CCWorkout.new()
+var wo_id := ""
+var ftp := 200.0
+var wo_btn: OptionButton
+var ftp_spin: SpinBox
+var wo_panel: Control
+var wo_bar: Control
+var toast_lbl: Label
+var _toast_t := 0.0
+var rides_panel: Control
+var max_p := 0.0
+var _beep_player: AudioStreamPlayer
+var _beep_left := 0.0
+var _voice := ""
 
 var world: CCWorld
 var rider: CCRider
@@ -63,6 +95,10 @@ func _ready() -> void:
 			for x in a.substr(7).split(","):
 				shot_list.append(float(x))
 			shot_at = shot_list[0]
+		if a.begins_with("--wo="):
+			wo_id = a.substr(5)
+		if a.begins_with("--world="):
+			world_id = a.substr(8)
 		if a.begins_with("--q="):
 			quality = int(a.substr(4))
 		if a.begins_with("--dbg="):
@@ -86,12 +122,18 @@ func _load_settings() -> void:
 	if cf.load("user://settings.cfg") == OK:
 		weight = cf.get_value("rider", "weight", 75.0)
 		quality = cf.get_value("gfx", "quality", 1)
+		world_id = cf.get_value("ride", "world", "stelvio")
+		ftp = cf.get_value("rider", "ftp", 200.0)
+	if not _has_world(world_id):
+		world_id = "stelvio"
 
 func _save_settings() -> void:
 	var cf := ConfigFile.new()
 	cf.load("user://settings.cfg")
 	cf.set_value("rider", "weight", weight)
 	cf.set_value("gfx", "quality", quality)
+	cf.set_value("ride", "world", world_id)
+	cf.set_value("rider", "ftp", ftp)
 	cf.save("user://settings.cfg")
 
 # ---------------- UI ----------------
@@ -145,9 +187,48 @@ func _build_ui() -> void:
 	bg.color = Color(0.06, 0.08, 0.11)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	home.add_child(bg)
+	var margin := MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 28)
+	home.add_child(margin)
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 34)
+	margin.add_child(cols)
+	# links: wereldkeuze
+	var lv0 := VBoxContainer.new()
+	lv0.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lv0.size_flags_stretch_ratio = 0.9
+	lv0.add_theme_constant_override("separation", 8)
+	cols.add_child(lv0)
+	lv0.add_child(_label("Cyclecircle", 46, Color(0.98, 0.8, 0.15)))
+	lv0.add_child(_label("Kies je rit", 20, Color(0.65, 0.7, 0.75)))
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	lv0.add_child(sc)
+	var wl := VBoxContainer.new()
+	wl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wl.add_theme_constant_override("separation", 6)
+	sc.add_child(wl)
+	var group := ""
+	for w in WORLDS:
+		if not _has_world(w[0]):
+			continue
+		if w[3] != group:
+			group = w[3]
+			wl.add_child(_label(group, 16, Color(0.98, 0.8, 0.15)))
+		var wid: String = w[0]
+		var b := _button(w[1], func(): _pick_world(wid), 21)
+		b.toggle_mode = true
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wl.add_child(b)
+		world_btns[wid] = b
+	# rechts: fiets, instellingen, start
 	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	home.add_child(center)
+	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cols.add_child(center)
 	var pc := PanelContainer.new()
 	pc.add_theme_stylebox_override("panel", _panel_style(0.0))
 	pc.custom_minimum_size = Vector2(620, 0)
@@ -155,9 +236,12 @@ func _build_ui() -> void:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 12)
 	pc.add_child(v)
-	v.add_child(_label("Cyclecircle", 46, Color(0.98, 0.8, 0.15)))
-	v.add_child(_label("Passo dello Stelvio  ·  Prato → Passo  ·  24,3 km  ·  1.850 hm", 20, Color(0.85, 0.88, 0.92)))
-	v.add_child(_label("Echte hoogte (LiDAR), luchtfoto's en 30.000 bomen op hun echte plek.", 16, Color(0.6, 0.65, 0.7)))
+	title_lbl = _label("", 34, Color.WHITE)
+	v.add_child(title_lbl)
+	sub_lbl = _label("", 17, Color(0.7, 0.75, 0.8))
+	sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub_lbl.custom_minimum_size = Vector2(600, 0)
+	v.add_child(sub_lbl)
 	v.add_child(HSeparator.new())
 	bike_status = _label("Fiets: niet verbonden", 20)
 	v.add_child(bike_status)
@@ -189,7 +273,31 @@ func _build_ui() -> void:
 	weight_spin.value = weight
 	weight_spin.value_changed.connect(func(x): weight = x; _save_settings())
 	row.add_child(weight_spin)
-	v.add_child(_button("Start de klim", _start_ride, 26, true))
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 14)
+	v.add_child(row2)
+	row2.add_child(_label("Training", 20))
+	wo_btn = OptionButton.new()
+	wo_btn.add_theme_font_size_override("font_size", 20)
+	wo_btn.add_item("Vrij rijden")
+	for w in CCWorkout.builtin():
+		wo_btn.add_item(w["name"])
+	wo_btn.item_selected.connect(func(i): wo_id = "" if i == 0 else CCWorkout.builtin()[i - 1]["id"])
+	row2.add_child(wo_btn)
+	row2.add_child(_label("   FTP (W)", 20))
+	ftp_spin = SpinBox.new()
+	ftp_spin.min_value = 80
+	ftp_spin.max_value = 500
+	ftp_spin.value = ftp
+	ftp_spin.value_changed.connect(func(x): ftp = x; _save_settings())
+	row2.add_child(ftp_spin)
+	var row3 := HBoxContainer.new()
+	row3.add_theme_constant_override("separation", 10)
+	v.add_child(row3)
+	var sb := _button("Start de rit", _start_ride, 26, true)
+	sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row3.add_child(sb)
+	row3.add_child(_button("Mijn ritten", _show_rides, 22))
 	ble_log = _label("", 13, Color(0.55, 0.6, 0.66))
 	ble_log.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ble_log.custom_minimum_size = Vector2(600, 0)
@@ -211,7 +319,8 @@ func _build_ui() -> void:
 	var lv := VBoxContainer.new()
 	lv.custom_minimum_size = Vector2(520, 0)
 	lc.add_child(lv)
-	lv.add_child(_label("Passo dello Stelvio wordt opgebouwd…", 24))
+	load_title = _label("", 24)
+	lv.add_child(load_title)
 	load_bar = ProgressBar.new()
 	load_bar.custom_minimum_size = Vector2(500, 26)
 	load_bar.max_value = 1.0
@@ -260,6 +369,41 @@ func _build_ui() -> void:
 	lbl["street"].set_anchors_preset(Control.PRESET_CENTER_TOP)
 	lbl["street"].position = Vector2(-160, 20)
 	hud.add_child(lbl["street"])
+	wo_panel = PanelContainer.new()
+	wo_panel.add_theme_stylebox_override("panel", _panel_style())
+	wo_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	wo_panel.position = Vector2(-230, 52)
+	wo_panel.custom_minimum_size = Vector2(460, 0)
+	wo_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(wo_panel)
+	var wv := VBoxContainer.new()
+	wv.add_theme_constant_override("separation", 2)
+	wo_panel.add_child(wv)
+	var wh := HBoxContainer.new()
+	wh.add_theme_constant_override("separation", 18)
+	wv.add_child(wh)
+	lbl["wo_target"] = _label("", 40, Color(1, 0.82, 0.2))
+	wh.add_child(lbl["wo_target"])
+	var wv2 := VBoxContainer.new()
+	wv2.add_theme_constant_override("separation", -4)
+	wh.add_child(wv2)
+	lbl["wo_name"] = _label("", 18, Color.WHITE)
+	wv2.add_child(lbl["wo_name"])
+	lbl["wo_left"] = _label("", 18, Color(0.75, 0.8, 0.85))
+	wv2.add_child(lbl["wo_left"])
+	wo_bar = preload("res://scripts/wobar.gd").new()
+	wo_bar.custom_minimum_size = Vector2(440, 46)
+	wo_bar.wo = wo
+	wv.add_child(wo_bar)
+	toast_lbl = _label("", 22, Color.WHITE)
+	toast_lbl.set_anchors_preset(Control.PRESET_CENTER)
+	toast_lbl.position = Vector2(-300, -140)
+	toast_lbl.custom_minimum_size = Vector2(600, 0)
+	toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	toast_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	toast_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	toast_lbl.add_theme_constant_override("outline_size", 6)
+	hud.add_child(toast_lbl)
 	var btns := HBoxContainer.new()
 	btns.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	btns.position = Vector2(-250, 160)
@@ -289,7 +433,36 @@ func _build_ui() -> void:
 	hud.add_child(profile)
 	# --- pauze ---
 	pause_panel = _overlay("Pauze", [["Verder fietsen", _toggle_pause], ["Stoppen en terug naar menu", _quit_ride]])
-	finish_panel = _overlay("Passo dello Stelvio bereikt!", [["Terug naar menu", _quit_ride]])
+	finish_panel = _overlay("Aangekomen!", [["Terug naar menu", _quit_ride]])
+	rides_panel = _overlay("Mijn ritten", [["Sluiten", func(): rides_panel.visible = false]])
+	_beep_player = AudioStreamPlayer.new()
+	var gen := AudioStreamGenerator.new()
+	gen.mix_rate = 22050.0
+	gen.buffer_length = 0.3
+	_beep_player.stream = gen
+	add_child(_beep_player)
+	var voices := DisplayServer.tts_get_voices_for_language("nl")
+	if voices.size() > 0:
+		_voice = voices[0]
+	_pick_world(world_id)
+
+func _has_world(id: String) -> bool:
+	return FileAccess.file_exists("res://data/%s/meta.json" % id)
+
+func _world_info(id: String) -> Array:
+	for w in WORLDS:
+		if w[0] == id:
+			return w
+	return WORLDS[0]
+
+func _pick_world(id: String) -> void:
+	world_id = id
+	for k in world_btns:
+		world_btns[k].button_pressed = k == id
+	var w := _world_info(id)
+	title_lbl.text = w[1]
+	sub_lbl.text = w[2]
+	_save_settings()
 
 func _overlay(title: String, items: Array) -> Control:
 	var c := CenterContainer.new()
@@ -303,7 +476,9 @@ func _overlay(title: String, items: Array) -> Control:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 12)
 	p.add_child(v)
-	v.add_child(_label(title, 30, Color(0.98, 0.8, 0.15)))
+	var tl := _label(title, 30, Color(0.98, 0.8, 0.15))
+	tl.name = "Title"
+	v.add_child(tl)
 	var info := _label("", 20)
 	info.name = "Info"
 	v.add_child(info)
@@ -362,7 +537,9 @@ func _start_ride() -> void:
 	world = WorldScript.new()
 	add_child(world)
 	world.progress.connect(func(f, t): load_bar.value = f; load_text.text = t)
-	await world.load_world(WORLD_DIR, quality)
+	load_title.text = _world_info(world_id)[1] + " wordt opgebouwd…"
+	await world.load_world("res://data/" + world_id, quality)
+	(finish_panel.find_child("Title", true, false) as Label).text = ("Top bereikt!" if world.alpine else "Aangekomen!")
 	rider = RiderScript.new()
 	world.add_child(rider)
 	rider.build()
@@ -383,6 +560,16 @@ func _start_ride() -> void:
 	climbed = 0.0
 	last_y = NAN
 	finished = false
+	laps = 0
+	max_p = 0.0
+	wo = CCWorkout.new()
+	wo_bar.wo = wo
+	for w in CCWorkout.builtin():
+		if w["id"] == wo_id:
+			wo.start(w, ftp)
+	wo_panel.visible = wo.active()
+	_toast_t = 0.0
+	toast_lbl.text = ""
 	profile.setup(world)
 	heading = _dir_at(dist)
 	_update_rider(0.0)
@@ -415,7 +602,30 @@ func _toggle_pause() -> void:
 	pause_panel.visible = paused
 	(pause_panel.find_child("Info", true, false) as Label).text = _summary()
 
+func _save_ride() -> void:
+	if elapsed < 60.0 or world == null:
+		return
+	CCRides.add({"date": Time.get_datetime_string_from_system(false, true), "world": _world_info(world_id)[1], "dist": snappedf(dist, 1.0), "time": int(elapsed),
+		"avg": int(energy / maxf(1.0, elapsed)), "max": int(max_p), "climb": int(climbed), "kj": int(energy / 1000.0), "wo": wo.cur.get("name", "")})
+
+func _show_rides() -> void:
+	var all := CCRides.load_all()
+	var lines := []
+	var tot_d := 0.0
+	var tot_t := 0
+	for r in all:
+		tot_d += float(r["dist"])
+		tot_t += int(r["time"])
+	all.reverse()
+	for r in all.slice(0, 12):
+		lines.append("%s   %s   %.1f km   %s   %d W gem.%s" % [str(r["date"]).substr(0, 10), r["world"], float(r["dist"]) / 1000.0, _fmt_time(r["time"]), int(r["avg"]), ("   · " + str(r["wo"])) if str(r.get("wo", "")) != "" else ""])
+	var info := (rides_panel.find_child("Info", true, false) as Label)
+	info.add_theme_font_size_override("font_size", 17)
+	info.text = ("Totaal: %d ritten · %.0f km · %s\n\n" % [all.size(), tot_d / 1000.0, _fmt_time(tot_t)] + "\n".join(lines)) if all.size() > 0 else "Nog geen ritten. Ritten langer dan een minuut worden hier bewaard."
+	rides_panel.visible = true
+
 func _quit_ride() -> void:
+	_save_ride()
 	riding = false
 	paused = false
 	pause_panel.visible = false
@@ -446,12 +656,16 @@ func _physics(dt: float) -> void:
 		speed = 0.0
 	dist += speed * dt
 	energy += P * dt
+	max_p = maxf(max_p, P)
+	wo.tick(dt, P, P > 5.0)
 	elapsed += dt
 	var y := world.pos_at(dist).y
 	if not is_nan(last_y) and y > last_y:
 		climbed += y - last_y
 	last_y = y
-	if dist >= world.length - 1.0 and not finished:
+	if world.loop:
+		laps = int(dist / world.length)
+	elif dist >= world.length - 1.0 and not finished:
 		finished = true
 		dist = world.length - 1.0
 		(finish_panel.find_child("Info", true, false) as Label).text = _summary()
@@ -537,6 +751,59 @@ func _process(dt: float) -> void:
 		_stream_t = 0.5
 		world.update_streaming(cam.global_position)
 	_update_hud()
+	_workout_feedback(dt)
+
+func _toast(t: String, secs := 4.0) -> void:
+	toast_lbl.text = t
+	_toast_t = secs
+
+func _say(t: String) -> void:
+	if _voice != "":
+		DisplayServer.tts_stop()
+		DisplayServer.tts_speak(t, _voice, 60, 1.0, 1.05)
+
+func _workout_feedback(dt: float) -> void:
+	if _toast_t > 0.0:
+		_toast_t -= dt
+		if _toast_t <= 0.0:
+			toast_lbl.text = ""
+	while wo.events.size() > 0:
+		var e: String = wo.events.pop_front()
+		_toast(e, 5.0)
+		_say(e)
+	if wo.done and wo.new_ftp() > 0 and int(ftp) != wo.new_ftp():
+		ftp = wo.new_ftp()
+		ftp_spin.value = ftp
+		_save_settings()
+	if wo.beeps > 0:
+		_beep(0.12 if wo.beeps == 1 else 0.35)
+		wo.beeps = 0
+	_beep_left = maxf(0.0, _beep_left - dt)
+	if wo_panel.visible:
+		if wo.active():
+			lbl["wo_target"].text = "%d W" % int(round(wo.target()))
+			lbl["wo_name"].text = wo.block_name()
+			lbl["wo_left"].text = "nog " + _fmt_time(wo.block_left()) + "  ·  totaal " + _fmt_time(maxf(0.0, wo.total() - wo.t))
+			var tg := wo.target()
+			var pw := float(lbl["power"].text)
+			lbl["power"].add_theme_color_override("font_color", Color(0.4, 0.9, 0.5) if absf(pw - tg) <= tg * 0.1 else (Color(0.5, 0.75, 1.0) if pw < tg else Color(1.0, 0.45, 0.35)))
+		else:
+			lbl["wo_target"].text = "Klaar"
+			lbl["wo_name"].text = wo.cur.get("name", "")
+			lbl["wo_left"].text = ""
+			lbl["power"].add_theme_color_override("font_color", Color(1, 0.82, 0.2))
+		wo_bar.queue_redraw()
+
+func _beep(len_s: float) -> void:
+	if not _beep_player.playing:
+		_beep_player.play()
+	var pb := _beep_player.get_stream_playback() as AudioStreamGeneratorPlayback
+	if pb == null:
+		return
+	var n := mini(int(22050 * len_s), pb.get_frames_available())
+	for i in n:
+		var a := sin(TAU * 880.0 * i / 22050.0) * 0.35 * minf(1.0, (n - i) / 400.0)
+		pb.push_frame(Vector2(a, a))
 
 func _update_hud() -> void:
 	_p_hist.append(ble.power)
@@ -556,15 +823,19 @@ func _update_hud() -> void:
 	lbl["grade"].text = "%.1f %%" % g
 	lbl["grade"].add_theme_color_override("font_color", _grade_color(g))
 	var p: Vector3 = world.pos_at(dist)
-	var top: Vector3 = world.pos_at(world.length)
-	lbl["togo"].text = "Nog %.1f km tot de pas" % ((world.length - dist) / 1000.0)
-	lbl["alt"].text = "Hoogte %d m  ·  nog %d hm" % [int(p.y), int(maxf(0.0, top.y - p.y))]
+	if world.loop:
+		lbl["togo"].text = "Ronde %d  ·  nog %.1f km" % [laps + 1, (world.length - fposmod(dist, world.length)) / 1000.0]
+		lbl["alt"].text = "Hoogte %d m" % int(p.y)
+	else:
+		var top: Vector3 = world.pos_at(world.length)
+		lbl["togo"].text = ("Nog %.1f km tot de top" if world.alpine else "Nog %.1f km") % ((world.length - dist) / 1000.0)
+		lbl["alt"].text = "Hoogte %d m  ·  nog %d hm" % [int(p.y), int(maxf(0.0, top.y - p.y))]
 	lbl["street"].text = _place_name()
-	profile.pos = dist
+	profile.pos = fposmod(dist, world.length) if world.loop else dist
 	profile.queue_redraw()
 
 func _place_name() -> String:
-	var i: int = world.idx_at(dist)
+	var i: int = world.idx_at(fposmod(dist, world.length) if world.loop else dist)
 	var best := ""
 	for w in world.meta["wp"]:
 		if int(w["i"]) <= i:

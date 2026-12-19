@@ -17,12 +17,21 @@ void vertex() {
 	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 
-vec3 fallback(float h, float slope, float n) {
-	// zonder luchtfoto: kleur uit hoogte en helling (gras, rots, sneeuw)
-	vec3 grass = mix(vec3(0.27, 0.33, 0.17), vec3(0.42, 0.42, 0.26), smoothstep(1800.0, 2500.0, h));
-	vec3 rock = mix(vec3(0.42, 0.40, 0.37), vec3(0.55, 0.53, 0.5), n);
-	vec3 c = mix(grass, rock, smoothstep(0.45, 0.7, slope) );
-	c = mix(c, vec3(0.9, 0.92, 0.95), smoothstep(2950.0, 3200.0, h + n * 150.0) * (1.0 - smoothstep(0.6, 0.85, slope)));
+vec3 fallback(float h, float slope, float n, vec2 xz) {
+	// zonder luchtfoto: weiland, akkers en bos in vlakken, rots op steile stukken (lineaire kleuren)
+	float f = texture(detail, xz * 0.0021).g;
+	float f2 = texture(detail, xz * 0.0047 + vec2(0.3, 0.7)).b;
+	vec3 meadow = mix(vec3(0.075, 0.13, 0.035), vec3(0.11, 0.16, 0.05), n);
+	vec3 crop = mix(vec3(0.2, 0.17, 0.07), vec3(0.15, 0.17, 0.06), f2);
+	vec3 soil = vec3(0.16, 0.11, 0.07);
+	vec3 c = meadow;
+	c = mix(c, crop, smoothstep(0.55, 0.6, f));
+	c = mix(c, soil, smoothstep(0.62, 0.66, f2) * smoothstep(0.5, 0.55, f));
+	c = mix(c, vec3(0.04, 0.07, 0.025), smoothstep(0.3, 0.26, f) * 0.8);
+	c = mix(c, vec3(0.13, 0.13, 0.07), smoothstep(1800.0, 2500.0, h));
+	vec3 rock = mix(vec3(0.18, 0.17, 0.15), vec3(0.28, 0.27, 0.24), n);
+	c = mix(c, rock, smoothstep(0.45, 0.7, slope));
+	c = mix(c, vec3(0.8, 0.83, 0.88), smoothstep(2950.0, 3200.0, h + n * 150.0) * (1.0 - smoothstep(0.6, 0.85, slope)));
 	return c;
 }
 
@@ -31,7 +40,7 @@ void fragment() {
 	vec3 d2 = texture(detail, wpos.xz * 0.023).rgb;
 	float slope = 1.0 - clamp(wnrm.y, 0.0, 1.0);
 	vec3 c = textureLod(ortho, UV, 0.0).rgb;
-	c = mix(fallback(wpos.y, slope, d2.g), c, has_ortho);
+	c = mix(fallback(wpos.y, slope, d2.g, wpos.xz), c, has_ortho);
 	float dist = length(wpos - CAMERA_POSITION_WORLD);
 	// luchtfoto's hebben schaduw al ingebakken: wat ophalen en de fijne korrel toevoegen
 	// blauwe schaduwen uit de luchtfoto wat neutraler maken
