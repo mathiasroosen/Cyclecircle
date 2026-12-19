@@ -625,6 +625,37 @@ export function buildCity(r) {
       const vm = (v0 + v1) / 2, um = (u0 + u1) / 2, o = [a[0] + u[0] * um + v[0] * vm, a[1] + u[1] * um + v[1] * vm];
       return [o, u, v, lu, lv];
     };
+    // Echte dakvorm uit LiDAR (tools/grb.py): r = [type, nokhoogte, nokrichting°]; het dak is het minimum van een paar vlakken
+    // type 1 zadeldak, 2 schilddak, 3 lessenaarsdak. Vlak = [c, kx, kz]: y = c + kx*x + kz*z
+    const roofPlanes = (p, r, top) => {
+      const a = r[2] * Math.PI / 180, dx = Math.cos(a), dz = Math.sin(a), nx = -dz, nz = dx, rh = r[1], t = r[0];
+      let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+      for (const q of p) { const u = q[0] * dx + q[1] * dz, v = q[0] * nx + q[1] * nz; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+      const cu = (u0 + u1) / 2, cv = (v0 + v1) / 2, Lu = Math.max(.5, (u1 - u0) / 2), Lv = Math.max(.5, (v1 - v0) / 2);
+      const pl = (k0, ku, kv) => [top + k0 - ku * cu - kv * cv, ku * dx + kv * nx, ku * dz + kv * nz];
+      const P = t === 3 ? [pl(rh / 2, 0, -rh / (2 * Lv))] : [pl(rh, 0, -rh / Lv), pl(rh, 0, rh / Lv)];
+      if (t === 2) P.push(pl(rh * Lu / Lv, -rh / Lv, 0), pl(rh * Lu / Lv, rh / Lv, 0));
+      return { P, dx, dz, nx, nz };
+    };
+    const planeY = (P, x, z) => { let y = 1e9; for (const q of P) y = Math.min(y, q[0] + q[1] * x + q[2] * z); return y; };
+    const clipHalf = (poly, g) => { // houd de punten met g(x,z) <= 0 (Sutherland-Hodgman)
+      const out = [];
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i], e = poly[(i + 1) % poly.length], ga = g[0] + g[1] * a[0] + g[2] * a[1], ge = g[0] + g[1] * e[0] + g[2] * e[1];
+        if (ga <= 0) out.push(a);
+        if ((ga < 0 && ge > 0) || (ga > 0 && ge < 0)) { const t = ga / (ga - ge); out.push([a[0] + (e[0] - a[0]) * t, a[1] + (e[1] - a[1]) * t]); }
+      }
+      return out;
+    };
+    // knikpunten van het dak langs een muur (waar een ander dakvlak het overneemt)
+    const roofBreaks = (P, a, e) => {
+      const ts = [0, 1];
+      for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
+        const f = q => (P[i][0] - P[j][0]) + (P[i][1] - P[j][1]) * q[0] + (P[i][2] - P[j][2]) * q[1], fa = f(a), fe = f(e);
+        if ((fa < 0) !== (fe < 0) && Math.abs(fa - fe) > 1e-6) ts.push(fa / (fa - fe));
+      }
+      return ts.sort((x, y) => x - y);
+    };
     // toren: vierkante schacht (natuursteen) met spits (n zijden); ook voor belforten
     const stoneCol = new THREE.Color(0xd8d0c0), slate = new THREE.Color(0x39424a);
     const addTower = (ch, x, z, y0, yTop, ts, spH, ang, sides = 4, col = stoneCol, spCol = slate) => {
@@ -646,11 +677,12 @@ export function buildCity(r) {
       let area = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) area += (p[j][0] + p[i][0]) * (p[j][1] - p[i][1]); area = area / 2;
       const ccw = area > 0, A = Math.abs(area);
       const big = /church|cathedral|chapel/.test(b.c);
-      const church = /church|cathedral/.test(b.c) && A > 180;
+      const church = /church|cathedral/.test(b.c) && A > 180 && !b.g;
       let h = b.h || (big ? 20 : (b.c === 'garage' || b.c === 'shed' || A < 25) ? 3 : 5.5 + rnd() * 5 + (A > 400 ? 3 : 0));
       if (church) h = Math.max(h, Math.min(16, 9 + A / 250));
       const base = b.y - 1.5, top = b.y + h;
       const ch = chunk(p[0][0], p[0][1]), roof = ch.roof;
+      const real = b.r && !church ? roofPlanes(p, b.r, top) : null;
       // gevelstijl: baksteen (wit of antraciet schrijnwerk), herenhuis met lijstwerk in het centrum, sobere pleistergevel
       const useBrick = big ? false : rnd() < .62, centre = Math.hypot(p[0][0], p[0][1]) < 450;
       const W = big ? ch.stone : useBrick ? (rnd() < .55 ? ch.brick : ch.brick2) : (centre && rnd() < .75 ? ch.plaster : ch.plaster2);
@@ -678,13 +710,44 @@ export function buildCity(r) {
           quad(GF, a, e, base, b.y + gfH, Math.max(1, Math.round(L / gfRep * (shop ? 4 : 2))) / (shop ? 4 : 2), (base - b.y) / gfH, 1, gc);
           quad(W, a, e, b.y + gfH, top, uL, 0, (top - b.y - gfH) / 3.1, tmp);
         } else quad(W, a, e, base, top, uL, (base - b.y) / 3.1, (top - b.y) / 3.1, tmp);
+        if (real) { // puntgevel / zijmuur tot tegen het echte dak
+          const ts = roofBreaks(real.P, a, e), y0 = top, v0 = (top - b.y - gfH) / 3.1;
+          for (let k = 0; k + 1 < ts.length; k++) {
+            const t0 = ts[k], t1 = ts[k + 1]; if (t1 - t0 < 1e-4) continue;
+            const pa = [a[0] + (e[0] - a[0]) * t0, a[1] + (e[1] - a[1]) * t0], pe = [a[0] + (e[0] - a[0]) * t1, a[1] + (e[1] - a[1]) * t1];
+            const ya = planeY(real.P, pa[0], pa[1]), ye = planeY(real.P, pe[0], pe[1]); if (ya < y0 + .03 && ye < y0 + .03) continue;
+            const n = W.n; W.v.push(pa[0], y0, pa[1], pe[0], y0, pe[1], pe[0], Math.max(y0, ye), pe[1], pa[0], Math.max(y0, ya), pa[1]);
+            W.uv.push(uL * t0, v0, uL * t1, v0, uL * t1, v0 + (Math.max(y0, ye) - y0) / 3.1, uL * t0, v0 + (Math.max(y0, ya) - y0) / 3.1);
+            for (let q = 0; q < 4; q++) W.c.push(tmp.r, tmp.g, tmp.b);
+            if (ccw) W.idx.push(n, n + 2, n + 1, n, n + 3, n + 2); else W.idx.push(n, n + 1, n + 2, n, n + 2, n + 3); W.n += 4;
+          }
+        }
       }
       // dak
-      const rc = big ? new THREE.Color(0x3d4a52) : roofCols[Math.floor(rnd() * 4)];
+      let rc = big ? new THREE.Color(0x3d4a52) : roofCols[Math.floor(rnd() * 4)];
+      if (b.rc) { // kleur uit de luchtfoto, iets opgehelderd (schaduw en nevel in de foto)
+        rc = new THREE.Color('#' + b.rc); const hsl = {}; rc.getHSL(hsl); rc.setHSL(hsl.h, Math.min(1, hsl.s * 1.1), Math.min(.58, Math.max(.2, hsl.l * 1.25 + .04)));
+      }
       let minR = 1e9; for (const q of p) minR = Math.min(minR, Math.hypot(q[0] - cx, q[1] - cz));
       const pitched = church || (!b.h && A < 450 && h > 4 && p.length <= 12);
       const obb = pitched && gableBox(p, A, church ? .5 : .82);
-      if (obb) {
+      if (real) {
+        for (let k = 0; k < real.P.length; k++) {
+          let reg = p.map(q => [q[0], q[1]]);
+          for (let j = 0; j < real.P.length && reg.length > 2; j++) if (j !== k) reg = clipHalf(reg, [real.P[k][0] - real.P[j][0], real.P[k][1] - real.P[j][1], real.P[k][2] - real.P[j][2]]);
+          if (reg.length < 3) continue;
+          let tri; try { tri = THREE.ShapeUtils.triangulateShape(reg.map(q => new THREE.Vector2(q[0], q[1])), []); } catch (e) { tri = []; }
+          const s0 = roof.n, Pk = real.P[k], sl = Math.hypot(1, Math.hypot(Pk[1], Pk[2]));
+          for (const q of reg) {
+            roof.v.push(q[0], Pk[0] + Pk[1] * q[0] + Pk[2] * q[1] + .02, q[1]);
+            roof.uv.push((q[0] * real.dx + q[1] * real.dz) / 2, (q[0] * real.nx + q[1] * real.nz) * sl / 2); roof.c.push(rc.r, rc.g, rc.b); roof.n++;
+          }
+          for (const t of tri) { // één windingsrichting met de normaal omhoog (beide samen heffen de normalen op: zwarte daken)
+            const A_ = reg[t[0]], B_ = reg[t[1]], C_ = reg[t[2]], up = (B_[1] - A_[1]) * (C_[0] - A_[0]) - (B_[0] - A_[0]) * (C_[1] - A_[1]) > 0;
+            if (up) roof.idx.push(s0 + t[0], s0 + t[1], s0 + t[2]); else roof.idx.push(s0 + t[0], s0 + t[2], s0 + t[1]);
+          }
+        }
+      } else if (obb) {
         // zadeldak: nok evenwijdig aan de straatkant bij smalle rijhuizen, anders in de lengte
         const [o, u, v, lu, lv] = obb, row = lv < 8.5 && lu / lv > 1.5;
         const [ra, rb, la, lb] = row ? [v, u, lv, lu] : [u, v, lu, lv]; // nok langs ra
@@ -713,17 +776,19 @@ export function buildCity(r) {
         for (let i = 0; i < p.length; i++) { const a = c0 + 1 + i, e = c0 + 1 + (i + 1) % p.length; if (ccw) roof.idx.push(c0, e, a); else roof.idx.push(c0, a, e); }
       } else {
         let tri; try { tri = THREE.ShapeUtils.triangulateShape(p.map(q => new THREE.Vector2(q[0], q[1])), []); } catch (e) { tri = []; }
-        const s0 = roof.n; const fc = tmp.setHex(0x6d6a66);
+        const s0 = roof.n; const fc = b.rc ? rc : tmp.setHex(0x6d6a66);
         for (const q of p) { roof.v.push(q[0], top, q[1]); roof.uv.push(q[0] / 2, q[1] / 2); roof.c.push(fc.r, fc.g, fc.b); roof.n++; }
-        for (const t of tri) roof.idx.push(s0 + t[0], s0 + t[2], s0 + t[1], s0 + t[0], s0 + t[1], s0 + t[2]);
+        for (const t of tri) { const A_ = p[t[0]], B_ = p[t[1]], C_ = p[t[2]]; if ((B_[1] - A_[1]) * (C_[0] - A_[0]) - (B_[0] - A_[0]) * (C_[1] - A_[1]) > 0) roof.idx.push(s0 + t[0], s0 + t[1], s0 + t[2]); else roof.idx.push(s0 + t[0], s0 + t[2], s0 + t[1]); }
       }
       // Sint-Truiden: belfort op het stadhuis (Grote Markt) en de abdijtoren
-      if (!d.o && b.c === 'public' && Math.hypot(cx + 39, cz - 122) < 25) addTower(ch, cx, cz, base, b.y + 30, 8, 12, Math.atan2(p[1][1] - p[0][1], p[1][0] - p[0][0]), 8, new THREE.Color(0xc9b8a0));
-      if (!d.o && b.c === 'monastery' && A > 5000) {
+      if (!d.o && !d.towers && b.c === 'public' && Math.hypot(cx + 39, cz - 122) < 25) addTower(ch, cx, cz, base, b.y + 30, 8, 12, Math.atan2(p[1][1] - p[0][1], p[1][0] - p[0][0]), 8, new THREE.Color(0xc9b8a0));
+      if (!d.o && !d.towers && b.c === 'monastery' && A > 5000) {
         let nq = p[0]; for (const q of p) if (Math.hypot(q[0], q[1]) < Math.hypot(nq[0], nq[1])) nq = q;
         const dl = Math.hypot(cx - nq[0], cz - nq[1]) || 1; addTower(ch, nq[0] + (cx - nq[0]) / dl * 9, nq[1] + (cz - nq[1]) / dl * 9, base, b.y + 40, 10, 7, Math.atan2(p[1][1] - p[0][1], p[1][0] - p[0][0]));
       }
     }
+    // torens met hun echte hoogte (tools/grb.py): [x, z, grond, hoogte, breedte, spits, hoek, zijden, kleur]
+    for (const t of d.towers || []) addTower(chunk(t[0], t[1]), t[0], t[1], t[2] - 1.5, t[2] + t[3], t[4], t[5], t[6], t[7], t[8] ? new THREE.Color('#' + t[8]) : undefined);
     const mk = (o, map) => {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(o.v, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(o.c, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(o.uv, 2)); g.setIndex(o.idx); g.computeVertexNormals();
