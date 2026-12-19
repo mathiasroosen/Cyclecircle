@@ -39,7 +39,7 @@ for i in range(len(P) - 1):
     for t in np.arange(n) / n: dense.append(P[i] + (P[i + 1] - P[i]) * t)
 dense.append(P[-1]); dense = np.array(dense)
 rtree = cKDTree(dense[:, :2])
-coarse = dense[::3]; ctree = cKDTree(coarse[:, :2])
+coarse = dense[::2]; ctree = cKDTree(coarse[:, :2])
 
 def sample(A, g, x, z):
     fx = (x - g['x0']) / g['s']; fz = (z - g['z0']) / g['s']
@@ -56,15 +56,16 @@ def height(x, z):
     # weg uitvlakken: afgraven voor alle wegstukken in de buurt (haarspeldbochten liggen boven elkaar),
     # ophogen alleen voor het dichtstbijzijnde stuk
     q = np.stack([x.ravel(), z.ravel()], 1); hf_ = h.ravel().copy()
-    dist, idx = ctree.query(q, k=12, distance_upper_bound=17)
+    dist, idx = ctree.query(q, k=40, distance_upper_bound=18)
     valid = np.isfinite(dist)
-    t = np.where(valid, coarse[np.minimum(idx, len(coarse) - 1), 2] - .25, 0)
+    t = np.where(valid, coarse[np.minimum(idx, len(coarse) - 1), 2] - .3, 0)
     w = np.clip(1 - (dist - 5.5) / 11.0, 0, 1); w = np.where(valid, w * w * (3 - 2 * w), 0)
-    cut = np.where(hf_[:, None] > t, t + (hf_[:, None] - t) * (1 - w), hf_[:, None])
-    cut = np.where(valid, cut, np.inf).min(1)
-    hc = np.minimum(hf_, cut)
+    # eerst ophogen naar het dichtstbijzijnde stuk, daarna afgraven voor elk stuk in de buurt
     t0 = t[:, 0]; w0 = w[:, 0]
-    hc = np.where(valid[:, 0] & (hc < t0), t0 * w0 + hc * (1 - w0), hc)
+    hc = np.where(valid[:, 0] & (hf_ < t0), t0 * w0 + hf_ * (1 - w0), hf_)
+    cut = np.where(hc[:, None] > t, t + (hc[:, None] - t) * (1 - w), hc[:, None])
+    cut = np.where(valid, cut, np.inf).min(1)
+    hc = np.minimum(hc, cut)
     h = hc.reshape(h.shape)
     return h, ok
 
@@ -150,9 +151,11 @@ def terrain(c, n):
     nr = np.stack([-dx, np.ones_like(dx), -dz], -1); nr /= np.linalg.norm(nr, axis=-1, keepdims=True)
     return pos.reshape(-1, 3), nr.astype(np.float32).reshape(-1, 3), float(np.nanmin(hi)), float(np.nanmax(hi))
 for c in chunks:
-    p, nr, lo, hi = terrain(c, c['n']); c['pos'] = put(p); c['nrm'] = put(nr); c['ymin'] = lo; c['ymax'] = hi
+    p, nr, lo, hi = terrain(c, c['n'])
+    org = np.array([(p[:, 0].min() + p[:, 0].max()) / 2, lo, (p[:, 2].min() + p[:, 2].max()) / 2], np.float32); c['org'] = [float(v) for v in org]
+    c['pos'] = put(p - org); c['nrm'] = put(nr); c['ymin'] = lo; c['ymax'] = hi
     if c['n'] >= 56:
-        p2, n2, _, _ = terrain(c, c['n'] // 7 * 2 if c['n'] == 70 else 14); c['n2'] = c['n'] // 7 * 2 if c['n'] == 70 else 14; c['pos2'] = put(p2); c['nrm2'] = put(n2)
+        p2, n2, _, _ = terrain(c, c['n'] // 7 * 2 if c['n'] == 70 else 14); c['n2'] = c['n'] // 7 * 2 if c['n'] == 70 else 14; c['pos2'] = put(p2 - org); c['nrm2'] = put(n2)
     b = bounds(c['z'], c['x'], c['y']); c['b'] = [round(v, 1) for v in b]
 
 # weg: lint langs de route, breedte 6.2 m, in stukken van ~400 m
@@ -173,12 +176,13 @@ while i0 < len(P) - 1:
         for s in range(3):
             v0 = a * 4 + s; v1 = v0 + 1; v2 = v0 + 4; v3 = v1 + 4
             tri += [v0, v2, v1, v1, v2, v3]
-    roads.append(dict(pos=put(pos), uv=put(uv), idx=put(np.array(tri, np.int32)), s0=float(S[i0]), c=[float(P[(i0 + i1) // 2, 0]), float(P[(i0 + i1) // 2, 2]), float(P[(i0 + i1) // 2, 1])]))
+    org = pos.mean(0).astype(np.float32)
+    roads.append(dict(org=[float(v) for v in org], pos=put(pos - org), uv=put(uv), idx=put(np.array(tri, np.int32)), s0=float(S[i0]), c=[float(P[(i0 + i1) // 2, 0]), float(P[(i0 + i1) // 2, 2]), float(P[(i0 + i1) // 2, 1])]))
     i0 = i1
 
 # bomen (LiDAR-toppen): x, y, z, hoogte
 T = np.array(d['trees'], dtype=np.float32).reshape(-1, 3); tx = T[:, 0] / 2; tz = T[:, 1] / 2; th = np.clip(T[:, 2], 4, 40)
-dd, _ = rtree.query(np.stack([tx, tz], 1)); keep = dd > 7
+dd, _ = rtree.query(np.stack([tx, tz], 1)); keep = dd > 5 + .3 * th
 ty, _ = height(tx[keep], tz[keep])
 trees = np.stack([tx[keep], ty, tz[keep], th[keep]], 1).astype(np.float32)
 tree_off = put(trees)
@@ -236,13 +240,20 @@ for k, bl in cells.items():
     r = build_mesh(bl)
     if r is None: continue
     pos, nr, uv, col = r
-    blds.append(dict(pos=put(pos), nrm=put(nr), uv=put(uv), roof=put(col), c=[float(pos[:, 0].mean()), float(pos[:, 1].mean()), float(pos[:, 2].mean())]))
+    org = pos.mean(0).astype(np.float32)
+    blds.append(dict(org=[float(v) for v in org], pos=put(pos - org), nrm=put(nr), uv=put(uv), roof=put(col), c=[float(pos[:, 0].mean()), float(pos[:, 1].mean()), float(pos[:, 2].mean())]))
 
+# hoogteraster voor de app (camera boven het terrein houden): 12 m over het fijne gebied, 60 m daarbuiten
+def hgrid(g, step):
+    xs = g['x0'] + np.arange(g['nx']) * g['s']; zs = g['z0'] + np.arange(g['nz']) * g['s']
+    X, Z = np.meshgrid(xs, zs); H, _ = height(X, Z); return np.round(H * 10).astype('<u2')
+hb_f = hgrid(G, 12); hb_F = hgrid(F, 60)
+heights = dict(fine=put(hb_f), far=put(hb_F), gf=[G['x0'], G['z0'], G['s'], G['nx'], G['nz']], gF=[F['x0'], F['z0'], F['s'], F['nx'], F['nz']])
 open(OUT + '/mesh.bin', 'wb').write(blob.getvalue())
 meta = dict(name=d['name'], o=d['o'], KX=KX, KZ=KZ, credit=d['credit'] + ' · Luchtfoto © Provincie Bozen-Südtirol 2023 (CC BY 4.0)',
             route=put(np.stack([P[:, 0], P[:, 2], P[:, 1]], 1).astype(np.float32)) if False else None,
             chunks=[{k: v for k, v in c.items()} for c in chunks], roads=roads, trees=tree_off, ntrees=len(trees), buildings=blds,
-            wp=[w for w in d['wp'] if w['i'] <= d['drawTo']], hairpins=[h for h in d['hairpins'] if h[0] <= d['drawTo']], streets=d['streets'])
+            heights=heights, wp=[w for w in d['wp'] if w['i'] <= d['drawTo']], hairpins=[h for h in d['hairpins'] if h[0] <= d['drawTo']], streets=d['streets'])
 # route apart (x, y, z)
 rp = np.stack([P[:, 0], P[:, 2], P[:, 1]], 1).astype(np.float32)
 open(OUT + '/route.bin', 'wb').write(rp.tobytes())

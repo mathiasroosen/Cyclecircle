@@ -68,6 +68,13 @@ func _ready() -> void:
 		if a.begins_with("--cam="):
 			cam_mode = int(a.substr(6))
 	_build_ui()
+	if "--homeshot" in args:
+		for i in 20:
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("/tmp/shots/home.png")
+		get_tree().quit()
+		return
 	if shot_at >= 0.0:
 		ble.demo = true
 		_start_ride()
@@ -325,12 +332,14 @@ func _refresh_devices() -> void:
 		var a: String = d.get("a", "")
 		var t := (n if n != "" else "Onbekend toestel") + "   (" + str(d.get("r", "")) + " dBm)"
 		if int(d.get("bike", 0)) == 1:
-			t = "🚲  " + t
+			t = "Fiets · " + t
 		dev_box.add_child(_button(t, func(): _connect(a, n), 18))
 
 # ---------------- rit ----------------
 func _start_ride() -> void:
 	ble.stop_scan()
+	if not ble.connected:
+		ble.demo = true
 	home.visible = false
 	loading.visible = true
 	world = WorldScript.new()
@@ -381,7 +390,7 @@ func _take_shots() -> void:
 		await RenderingServer.frame_post_draw
 		var img := get_viewport().get_texture().get_image()
 		img.save_png("/tmp/shots/shot_%d_c%d.png" % [int(sd), cam_mode])
-		print("SHOT ", sd)
+		print("SHOT ", sd, " cam ", cam.global_position, " rider ", rider.global_position, " h_cam ", world.height_at(cam.global_position.x, cam.global_position.z), " h_rider ", world.height_at(rider.global_position.x, rider.global_position.z), " heading ", heading)
 	get_tree().quit()
 
 func _toggle_pause() -> void:
@@ -452,12 +461,13 @@ func _update_rider(dt: float) -> void:
 	var target_look: Vector3
 	match cam_mode:
 		0:
-			# camera volgt de weg achter de renner, zo blijft hij in bochten boven het asfalt
-			var back: Vector3 = world.pos_at(dist - 5.5)
-			var bdir := _dir_at(dist - 5.5)
-			cp = back + bdir.cross(Vector3.UP).normalized() * 1.4 + Vector3(0, 2.1, 0)
-			cp.y = maxf(cp.y, p.y + 1.9)
-			target_look = look_ahead + Vector3(0, 1.0, 0)
+			# achter de renner, en altijd boven het terrein (haarspeldbochten tegen de helling)
+			cp = p - heading * 5.0 + right * 0.3 + Vector3(0, 2.1, 0)
+			var gh := world.height_at(cp.x, cp.z)
+			cp.y = maxf(cp.y, gh + 1.6)
+			var mid := (cp + p) * 0.5
+			cp.y = maxf(cp.y, world.height_at(mid.x, mid.z) + 2.0)
+			target_look = (p + heading * 7.0).lerp(look_ahead, 0.35) + Vector3(0, 1.0, 0)
 		1:
 			cp = p + Vector3(0, 1.55, 0) + heading * 0.2
 			target_look = world.pos_at(dist + 25.0) + right * 1.5 + Vector3(0, 1.3, 0)
@@ -466,6 +476,7 @@ func _update_rider(dt: float) -> void:
 			target_look = p
 		_:
 			cp = p - heading * 9.0 + right * 3.5 + Vector3(0, 4.0, 0)
+			cp.y = maxf(cp.y, world.height_at(cp.x, cp.z) + 2.0)
 			target_look = p + Vector3(0, 0.8, 0) + heading * 3.0
 	if dt == 0.0:
 		cam.global_position = cp

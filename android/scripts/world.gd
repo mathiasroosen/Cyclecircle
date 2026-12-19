@@ -41,6 +41,11 @@ func load_world(path: String, q: int) -> void:
 			s += Vector2(b.x - a.x, b.z - a.z).length()
 		route_s[i] = s
 	length = s
+	var hm: Dictionary = meta["heights"]
+	_hf = _u16(_slice(hm["fine"]))
+	_hF = _u16(_slice(hm["far"]))
+	_gf = hm["gf"]
+	_gF = hm["gF"]
 	progress.emit(0.05, "Licht en lucht")
 	await get_tree().process_frame
 	_build_env()
@@ -79,7 +84,7 @@ func _build_env() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.55
+	env.ambient_light_energy = 0.7
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 0.95
@@ -173,7 +178,9 @@ func _build_chunk(c: Dictionary) -> void:
 	if hi and t:
 		_hi_chunks.append({"mat": mat, "path": dir + "/ortho/" + name + ".jpg", "lo": t, "center": center, "state": 0})
 	var n := int(c["n"])
+	var org := Vector3(c["org"][0], c["org"][1], c["org"][2])
 	var mi := MeshInstance3D.new()
+	mi.position = org
 	mi.mesh = _terrain_mesh(c["pos"], c["nrm"], n)
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -183,6 +190,7 @@ func _build_chunk(c: Dictionary) -> void:
 		mi.visibility_range_end = lod_d
 		mi.visibility_range_end_margin = 200.0
 		var mi2 := MeshInstance3D.new()
+		mi2.position = org
 		mi2.mesh = _terrain_mesh(c["pos2"], c["nrm2"], int(c["n2"]))
 		mi2.material_override = mat
 		mi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -238,6 +246,7 @@ func _build_roads() -> void:
 		var m := ArrayMesh.new()
 		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 		var mi := MeshInstance3D.new()
+		mi.position = Vector3(r["org"][0], r["org"][1], r["org"][2])
 		mi.mesh = m
 		mi.material_override = mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -285,6 +294,7 @@ func _build_trees() -> void:
 	rng.seed = 42
 	for key in cells:
 		var list: Array = cells[key]
+		var cen := Vector3((key.x + 0.5) * 900.0, data[list[0] * 4 + 1], (key.y + 0.5) * 900.0)
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_custom_data = true
@@ -295,9 +305,10 @@ func _build_trees() -> void:
 			var h: float = data[j * 4 + 3] * 1.08
 			var w := h * rng.randf_range(0.85, 1.1)
 			var bas := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(w, h, w))
-			mm.set_instance_transform(k, Transform3D(bas, Vector3(data[j * 4], data[j * 4 + 1] - 0.4, data[j * 4 + 2])))
+			mm.set_instance_transform(k, Transform3D(bas, Vector3(data[j * 4], data[j * 4 + 1] - 0.4, data[j * 4 + 2]) - cen))
 			mm.set_instance_custom_data(k, Color(float(rng.randi() % 4), rng.randf(), 0, 0))
 		var mmi := MultiMeshInstance3D.new()
+		mmi.position = cen
 		mmi.multimesh = mm
 		mmi.material_override = mat
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality >= 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -325,10 +336,48 @@ func _build_buildings() -> void:
 		var m := ArrayMesh.new()
 		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 		var mi := MeshInstance3D.new()
+		mi.position = Vector3(b["org"][0], b["org"][1], b["org"][2])
 		mi.mesh = m
 		mi.material_override = mat
 		mi.visibility_range_end = 6000.0
 		add_child(mi)
+
+# ---------- hoogte ----------
+var _hf: PackedFloat32Array
+var _hF: PackedFloat32Array
+var _gf: Array
+var _gF: Array
+
+func _u16(b: PackedByteArray) -> PackedFloat32Array:
+	var n := b.size() / 2
+	var out := PackedFloat32Array()
+	out.resize(n)
+	for i in n:
+		out[i] = b.decode_u16(i * 2) * 0.1
+	return out
+
+func _bilinear(h: PackedFloat32Array, g: Array, x: float, z: float) -> float:
+	var fx := (x - float(g[0])) / float(g[2])
+	var fz := (z - float(g[1])) / float(g[2])
+	var nx := int(g[3])
+	var nz := int(g[4])
+	fx = clampf(fx, 0.0, nx - 1.001)
+	fz = clampf(fz, 0.0, nz - 1.001)
+	var i := int(fx)
+	var j := int(fz)
+	var tx := fx - i
+	var tz := fz - j
+	var a := lerpf(h[j * nx + i], h[j * nx + i + 1], tx)
+	var b := lerpf(h[(j + 1) * nx + i], h[(j + 1) * nx + i + 1], tx)
+	return lerpf(a, b, tz)
+
+## Terreinhoogte op (x, z), voor de camera.
+func height_at(x: float, z: float) -> float:
+	var fx := (x - float(_gf[0])) / float(_gf[2])
+	var fz := (z - float(_gf[1])) / float(_gf[2])
+	if fx >= 0 and fz >= 0 and fx < float(_gf[3]) - 1 and fz < float(_gf[4]) - 1:
+		return _bilinear(_hf, _gf, x, z)
+	return _bilinear(_hF, _gF, x, z)
 
 # ---------- route ----------
 func idx_at(d: float) -> int:

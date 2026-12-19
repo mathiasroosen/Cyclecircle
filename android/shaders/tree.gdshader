@@ -20,7 +20,9 @@ void vertex() {
 void fragment() {
 	vec2 uv = vec2((floor(variant) + UV.x) * 0.25, UV.y);
 	vec4 c = texture(atlas, uv);
-	ALPHA = c.a;
+	// bomen vlak voor de camera doorzichtig maken
+	float cd = length(VERTEX);
+	ALPHA = c.a * smoothstep(4.0, 9.0, cd);
 	ALPHA_SCISSOR_THRESHOLD = scissor;
 	ALPHA_ANTIALIASING_EDGE = 0.25;
 	ALBEDO = c.rgb * (0.85 + tint * 0.3);

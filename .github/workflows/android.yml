@@ -79,9 +79,13 @@ jobs:
 
       - name: APK exporteren
         working-directory: android
+        env:
+          GODOT_ANDROID_KEYSTORE_RELEASE_PATH: ${{ github.workspace }}/android/keystore/debug.keystore
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: android
         run: |
           mkdir -p build
-          $RUNNER_TEMP/godot --headless --path . --export-debug "Android" build/cyclecircle.apk 2>&1 | tee export.log
+          $RUNNER_TEMP/godot --headless --path . --export-release "Android" build/cyclecircle.apk 2>&1 | tee export.log
           test -f build/cyclecircle.apk
           ls -la build
 
