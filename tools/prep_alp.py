@@ -228,9 +228,9 @@ trees = np.array(trees); print('boomtoppen', len(trees))
 # afstand tot de weg (via fijne cellen), dichtbij alles, verder uitdunnen
 ci = np.clip(((trees[:, 0] - fx0) / FS).round().astype(int), 0, fnx - 1); cj = np.clip(((trees[:, 1] - fz0) / FS).round().astype(int), 0, fnz - 1)
 td = dist[cj, ci]; rng = np.random.default_rng(7)
-keep = (td > 6) & (td < 420) & (rng.random(len(td)) < np.clip(1.3 - td / 300, .12, 1))
+keep = (td > 6) & (td < 560) & (rng.random(len(td)) < np.clip(1.4 - td / 360, .15, 1))
 trees = trees[keep]; td = td[keep]
-TMAX = int(os.environ.get('TMAX', 16000))
+TMAX = int(os.environ.get('TMAX', 30000))
 o = np.argsort(td + rng.random(len(td)) * 120)[:TMAX]; trees = trees[o]  # dichtst bij de weg eerst
 tr = np.round(np.column_stack([trees[:, 0] * 2, trees[:, 1] * 2, trees[:, 2]])).astype(int).ravel().tolist()
 print('bomen', len(trees))
