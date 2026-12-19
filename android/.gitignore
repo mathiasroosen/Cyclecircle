@@ -1,0 +1,8 @@
+.godot/
+build/
+android/
+addons/cyclecircle_ble/bin/*.aar
+plugin/build/
+plugin/.gradle/
+export.log
+*.tmp

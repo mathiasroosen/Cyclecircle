@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Zet een Cyclecircle-wereld (stelvio.json) om naar binaire data voor de Godot-app in android/.
+Gebruik: python3 tools/android_prep.py stelvio.json android/data/stelvio
+Schrijft meta.json, mesh.bin (terrein, weg, gebouwen als float32-blokken) en ortho/*.jpg (luchtfoto's)."""
+import sys, os, json, math, base64, io, struct, urllib.request, concurrent.futures as cf
+import numpy as np
+from scipy.spatial import cKDTree
+from scipy.ndimage import map_coordinates
+from PIL import Image
+
+SRC, OUT = sys.argv[1], sys.argv[2]
+CACHE = os.environ.get('CACHE', '/tmp/tiles')
+os.makedirs(CACHE, exist_ok=True); os.makedirs(OUT + '/ortho', exist_ok=True)
+d = json.load(open(SRC))
+o0, o1 = d['o']; KX = 111320 * math.cos(math.radians(o0)); KZ = 110574
+URL = 'https://geoservices.buergernetz.bz.it/mapproxy/service?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=p_bz-Orthoimagery:Aerial-2023-RGB&STYLE=default&TILEMATRIXSET=EPSG_3857&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/png'
+
+def to_local(lon, lat): return (lon - o1) * KX, -(lat - o0) * KZ
+def to_ll(x, z): return x / KX + o1, -z / KZ + o0
+def t2lon(fx, z): return fx / 2 ** z * 360 - 180
+def t2lat(fy, z): return np.degrees(np.arctan(np.sinh(np.pi * (1 - 2 * fy / 2 ** z))))
+def ll2t(lon, lat, z):
+    n = 2 ** z; r = math.radians(lat)
+    return (lon + 180) / 360 * n, (1 - math.log(math.tan(r) + 1 / math.cos(r)) / math.pi) / 2 * n
+
+def grid(G):
+    a = np.frombuffer(base64.b64decode(G['hb']), dtype='<u2').reshape(G['nz'], G['nx']).astype(np.float32)
+    a[a == 65535] = np.nan; return a / 10
+FG, FF = grid(d['grid']), grid(d['far'])
+G, F = d['grid'], d['far']
+
+# route: heen tot de pas (drawTo)
+P = np.array(d['pts'][:d['drawTo'] + 1], dtype=np.float64)
+seg = np.hypot(np.diff(P[:, 0]), np.diff(P[:, 1])); S = np.concatenate([[0], np.cumsum(seg)])
+# fijner bemonsterde as voor afstand tot de weg
+dense = []
+for i in range(len(P) - 1):
+    n = max(1, int(seg[i] / 1.0))
+    for t in np.arange(n) / n: dense.append(P[i] + (P[i + 1] - P[i]) * t)
+dense.append(P[-1]); dense = np.array(dense)
+rtree = cKDTree(dense[:, :2])
+coarse = dense[::3]; ctree = cKDTree(coarse[:, :2])
+
+def sample(A, g, x, z):
+    fx = (x - g['x0']) / g['s']; fz = (z - g['z0']) / g['s']
+    return map_coordinates(A, [fz, fx], order=1, mode='nearest', cval=np.nan)
+Ffill = np.nan_to_num(FF, nan=np.nanmean(FF))
+def height(x, z):
+    hf = sample(Ffill, F, x, z)
+    # fijne grid: alleen als alle 4 buren geldig zijn (nan propageert bij order=1)
+    fx = (x - G['x0']) / G['s']; fz = (z - G['z0']) / G['s']
+    inside = (fx >= 0) & (fz >= 0) & (fx <= G['nx'] - 1) & (fz <= G['nz'] - 1)
+    hg = map_coordinates(FG, [fz, fx], order=1, mode='nearest')
+    ok = inside & np.isfinite(hg)
+    h = np.where(ok, hg, hf)
+    # weg uitvlakken: afgraven voor alle wegstukken in de buurt (haarspeldbochten liggen boven elkaar),
+    # ophogen alleen voor het dichtstbijzijnde stuk
+    q = np.stack([x.ravel(), z.ravel()], 1); hf_ = h.ravel().copy()
+    dist, idx = ctree.query(q, k=12, distance_upper_bound=17)
+    valid = np.isfinite(dist)
+    t = np.where(valid, coarse[np.minimum(idx, len(coarse) - 1), 2] - .25, 0)
+    w = np.clip(1 - (dist - 5.5) / 11.0, 0, 1); w = np.where(valid, w * w * (3 - 2 * w), 0)
+    cut = np.where(hf_[:, None] > t, t + (hf_[:, None] - t) * (1 - w), hf_[:, None])
+    cut = np.where(valid, cut, np.inf).min(1)
+    hc = np.minimum(hf_, cut)
+    t0 = t[:, 0]; w0 = w[:, 0]
+    hc = np.where(valid[:, 0] & (hc < t0), t0 * w0 + hc * (1 - w0), hc)
+    h = hc.reshape(h.shape)
+    return h, ok
+
+fine_valid = np.isfinite(FG)
+def has_fine(x0, z0, x1, z1):
+    i0 = int(max(0, (x0 - G['x0']) / G['s'])); i1 = int(min(G['nx'], (x1 - G['x0']) / G['s'] + 1))
+    j0 = int(max(0, (z0 - G['z0']) / G['s'])); j1 = int(min(G['nz'], (z1 - G['z0']) / G['s'] + 1))
+    if i1 <= i0 or j1 <= j0: return False
+    return bool(fine_valid[j0:j1, i0:i1].any())
+def bounds(z, tx, ty):
+    x0, z0 = to_local(t2lon(tx, z), float(t2lat(ty, z))); x1, z1 = to_local(t2lon(tx + 1, z), float(t2lat(ty + 1, z)))
+    return x0, z0, x1, z1
+def route_dist(b):
+    x0, z0, x1, z1 = b; c = ((x0 + x1) / 2, (z0 + z1) / 2); r = math.hypot(x1 - x0, z1 - z0) / 2
+    dd, _ = rtree.query(c); return max(0, dd - r)
+
+# ---------- tegels kiezen ----------
+lw, ln = to_ll(F['x0'], F['z0']); le, ls = to_ll(F['x0'] + (F['nx'] - 1) * F['s'], F['z0'] + (F['nz'] - 1) * F['s'])
+ax, ay = ll2t(lw, ln, 13); bx, by = ll2t(le, ls, 13)
+chunks = []  # (z, tx, ty, n, tex)
+for tx in range(int(ax), int(bx) + 1):
+    for ty in range(int(ay), int(by) + 1):
+        b = bounds(13, tx, ty)
+        if has_fine(*b):
+            for cx in range(4):
+                for cy in range(4):
+                    z, X, Y = 15, tx * 4 + cx, ty * 4 + cy; bb = bounds(15, X, Y)
+                    f = has_fine(*bb); rd = route_dist(bb)
+                    chunks.append(dict(z=15, x=X, y=Y, n=70 if f else 14, tex=17 if rd < 320 else (16 if f else 15)))
+        else:
+            chunks.append(dict(z=13, x=tx, y=ty, n=56, tex=14))
+print('chunks', len(chunks), {t: sum(c['tex'] == t for c in chunks) for t in (14, 15, 16, 17)})
+
+# ---------- luchtfoto's ----------
+def fetch(z, x, y):
+    p = f'{CACHE}/{z}_{x}_{y}.jpg'
+    if not os.path.exists(p):
+        for k in range(4):
+            try:
+                b = urllib.request.urlopen(URL.format(z=z, x=x, y=y), timeout=30).read(); open(p, 'wb').write(b); break
+            except Exception as e:
+                if k == 3: print('fout', z, x, y, e); return None
+    b = open(p, 'rb').read()
+    if len(b) < 1500: return None
+    try: return Image.open(io.BytesIO(b)).convert('RGB')
+    except Exception: return None
+def mosaic(c):
+    k = c['tex'] - c['z']; m = 2 ** k; im = Image.new('RGB', (256 * m, 256 * m), (0, 0, 0)); got = 0
+    for i in range(m):
+        for j in range(m):
+            t = fetch(c['tex'], c['x'] * m + i, c['y'] * m + j)
+            if t: im.paste(t, (256 * i, 256 * j)); got += 1
+    return im, got / (m * m)
+def do_tex(c):
+    name = f"{c['z']}_{c['x']}_{c['y']}"; im, cov = mosaic(c); c['cov'] = round(cov, 2)
+    if cov > 0:
+        a = np.asarray(im); c['blank'] = bool((a.max(2) < 8).mean() > .5)
+        im.save(f'{OUT}/ortho/{name}.jpg', quality=86 if c['tex'] == 17 else 84)
+        if c['tex'] == 17:  # lage versie voor op afstand
+            im.resize((256, 256), Image.LANCZOS).save(f'{OUT}/ortho/{name}_lo.jpg', quality=86)
+    c['img'] = name if cov > 0 else None
+with cf.ThreadPoolExecutor(16) as ex: list(ex.map(do_tex, chunks))
+print('zonder luchtfoto', sum(1 for c in chunks if not c['img']))
+
+# ---------- meshes ----------
+blob = io.BytesIO(); entries = []
+def put(arr): off = blob.tell(); b = np.ascontiguousarray(arr).tobytes(); blob.write(b); return [off, len(b)]
+def terrain(c, n):
+    z = c['z']; i = np.arange(-1, n + 2); I, J = np.meshgrid(i, i)  # rand = rok
+    ii = np.clip(I, 0, n); jj = np.clip(J, 0, n)
+    lon = t2lon(c['x'] + ii / n, z); lat = t2lat(c['y'] + jj / n, z)
+    x = (lon - o1) * KX; zz = -(lat - o0) * KZ
+    h, _ = height(x, zz)
+    skirt = (I != ii) | (J != jj); h = np.where(skirt, h - 8, h)
+    pos = np.stack([x, h, zz], -1).astype(np.float32)
+    # normalen uit centrale verschillen op de binnengrid
+    hi = h.copy(); hi[skirt] = np.nan
+    hp = np.pad(h[1:-1, 1:-1], 1, mode='edge')
+    xs = np.pad(x[1:-1, 1:-1], 1, mode='edge'); zs = np.pad(zz[1:-1, 1:-1], 1, mode='edge')
+    dx = (np.roll(hp, -1, 1) - np.roll(hp, 1, 1)) / (np.roll(xs, -1, 1) - np.roll(xs, 1, 1) + 1e-9)
+    dz = (np.roll(hp, -1, 0) - np.roll(hp, 1, 0)) / (np.roll(zs, -1, 0) - np.roll(zs, 1, 0) + 1e-9)
+    dx[:, [0, 1, -2, -1]] = dx[:, [2, 2, -3, -3]]; dz[[0, 1, -2, -1], :] = dz[[2, 2, -3, -3], :]
+    nr = np.stack([-dx, np.ones_like(dx), -dz], -1); nr /= np.linalg.norm(nr, axis=-1, keepdims=True)
+    return pos.reshape(-1, 3), nr.astype(np.float32).reshape(-1, 3), float(np.nanmin(hi)), float(np.nanmax(hi))
+for c in chunks:
+    p, nr, lo, hi = terrain(c, c['n']); c['pos'] = put(p); c['nrm'] = put(nr); c['ymin'] = lo; c['ymax'] = hi
+    if c['n'] >= 56:
+        p2, n2, _, _ = terrain(c, c['n'] // 7 * 2 if c['n'] == 70 else 14); c['n2'] = c['n'] // 7 * 2 if c['n'] == 70 else 14; c['pos2'] = put(p2); c['nrm2'] = put(n2)
+    b = bounds(c['z'], c['x'], c['y']); c['b'] = [round(v, 1) for v in b]
+
+# weg: lint langs de route, breedte 6.2 m, in stukken van ~400 m
+W = 3.1
+tang = np.zeros((len(P), 2)); tang[1:-1] = P[2:, :2] - P[:-2, :2]; tang[0] = P[1, :2] - P[0, :2]; tang[-1] = P[-1, :2] - P[-2, :2]
+tang /= np.linalg.norm(tang, axis=1, keepdims=True) + 1e-9; nrm2 = np.stack([-tang[:, 1], tang[:, 0]], 1)
+roads = []; i0 = 0
+while i0 < len(P) - 1:
+    i1 = min(len(P) - 1, int(np.searchsorted(S, S[i0] + 400)) + 1)
+    idx = np.arange(i0, i1 + 1); L = P[idx, :2] + nrm2[idx] * W; R = P[idx, :2] - nrm2[idx] * W; y = P[idx, 2]
+    # rijbaan + berm (bermrand 0.6 m iets lager)
+    pos = []; uv = []
+    for k, (off, dy, u) in enumerate([(W + .8, -.18, -0.13), (W, 0, 0), (-W, 0, 1), (-W - .8, -.18, 1.13)]):
+        q = P[idx, :2] + nrm2[idx] * off; pos.append(np.stack([q[:, 0], y + dy, q[:, 1]], 1)); uv.append(np.stack([np.full(len(idx), u), S[idx] / 6.2], 1))
+    pos = np.stack(pos, 1).astype(np.float32).reshape(-1, 3); uv = np.stack(uv, 1).astype(np.float32).reshape(-1, 2)
+    m = len(idx); tri = []
+    for a in range(m - 1):
+        for s in range(3):
+            v0 = a * 4 + s; v1 = v0 + 1; v2 = v0 + 4; v3 = v1 + 4
+            tri += [v0, v2, v1, v1, v2, v3]
+    roads.append(dict(pos=put(pos), uv=put(uv), idx=put(np.array(tri, np.int32)), s0=float(S[i0]), c=[float(P[(i0 + i1) // 2, 0]), float(P[(i0 + i1) // 2, 2]), float(P[(i0 + i1) // 2, 1])]))
+    i0 = i1
+
+# bomen (LiDAR-toppen): x, y, z, hoogte
+T = np.array(d['trees'], dtype=np.float32).reshape(-1, 3); tx = T[:, 0] / 2; tz = T[:, 1] / 2; th = np.clip(T[:, 2], 4, 40)
+dd, _ = rtree.query(np.stack([tx, tz], 1)); keep = dd > 7
+ty, _ = height(tx[keep], tz[keep])
+trees = np.stack([tx[keep], ty, tz[keep], th[keep]], 1).astype(np.float32)
+tree_off = put(trees)
+
+# gebouwen: muren + zadeldak op het kleinste omhullende rechthoek
+def build_mesh(bl):
+    pos, nr, uv, col = [], [], [], []
+    def quad(a, b, c, e, n, u0, u1, v0, v1, k):
+        for p_, t_ in ((a, (u0, v0)), (b, (u1, v0)), (c, (u1, v1)), (a, (u0, v0)), (c, (u1, v1)), (e, (u0, v1))):
+            pos.append(p_); nr.append(n); uv.append(t_); col.append(k)
+    def tri(a, b, c, n, k):
+        for p_ in (a, b, c): pos.append(p_); nr.append(n); uv.append((p_[0] / 3, p_[2] / 3)); col.append(k)
+    for B in bl:
+        p = np.array(B['p'], dtype=np.float64)
+        if len(p) < 3: continue
+        if np.allclose(p[0], p[-1]): p = p[:-1]
+        area = .5 * np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1])
+        if abs(area) < 12: continue
+        if area < 0: p = p[::-1]
+        hh = B['h'] or (6.4 if abs(area) < 250 else 8.8)
+        ys, _ = height(p[:, 0], p[:, 1]); base = float(np.min(ys)) - .5; top = float(np.max(ys)) + hh
+        # rechthoek via PCA
+        cen = p.mean(0); u, s_, vt = np.linalg.svd(p - cen); ax = vt[0]; ay_ = vt[1]
+        pa = (p - cen) @ ax; pb = (p - cen) @ ay_
+        wid = pb.max() - pb.min(); ridge = top + min(5, wid * .45)
+        k = len(entries_b) % 3
+        for i in range(len(p)):
+            a_, b_ = p[i], p[(i + 1) % len(p)]; e = b_ - a_; L = math.hypot(*e)
+            if L < .1: continue
+            n = (e[1] / L, 0, -e[0] / L)
+            quad((a_[0], base, a_[1]), (b_[0], base, b_[1]), (b_[0], top, b_[1]), (a_[0], top, a_[1]), n, 0, L / 3, (top - base) / 3, 0, 0)
+        # dak: daklijn langs hoofdas; hoogte per hoekpunt volgens afstand tot de as
+        mid = (pb.max() + pb.min()) / 2; half = wid / 2 + 1e-6
+        # dakvlak: verdeel polygon in waaier vanuit middelpunt, hoogte lineair met |pb - mid|
+        def rh(q):
+            t = abs(((q - cen) @ ay_) - mid) / half; return ridge - (ridge - top) * min(1, t)
+        cpt = cen + ay_ * mid
+        for i in range(len(p)):
+            a_, b_ = p[i], p[(i + 1) % len(p)]
+            A = np.array([a_[0], rh(a_), a_[1]]); Bv = np.array([b_[0], rh(b_), b_[1]])
+            # splits rand zodat de nok erin zit
+            C = np.array([cpt[0], ridge, cpt[1]]) if True else None
+            nn = np.cross(Bv - A, C - A); nn = -nn / (np.linalg.norm(nn) + 1e-9)
+            if nn[1] < 0: nn = -nn
+            tri(tuple(A), tuple(C), tuple(Bv), tuple(nn), 1)
+        entries_b.append(1)
+    if not pos: return None
+    return np.array(pos, np.float32), np.array(nr, np.float32), np.array(uv, np.float32), np.array(col, np.float32)
+entries_b = []
+cells = {}
+for B in d['buildings']:
+    p = np.array(B['p']); k = (int(p[:, 0].mean() // 600), int(p[:, 1].mean() // 600)); cells.setdefault(k, []).append(B)
+blds = []
+for k, bl in cells.items():
+    r = build_mesh(bl)
+    if r is None: continue
+    pos, nr, uv, col = r
+    blds.append(dict(pos=put(pos), nrm=put(nr), uv=put(uv), roof=put(col), c=[float(pos[:, 0].mean()), float(pos[:, 1].mean()), float(pos[:, 2].mean())]))
+
+open(OUT + '/mesh.bin', 'wb').write(blob.getvalue())
+meta = dict(name=d['name'], o=d['o'], KX=KX, KZ=KZ, credit=d['credit'] + ' · Luchtfoto © Provincie Bozen-Südtirol 2023 (CC BY 4.0)',
+            route=put(np.stack([P[:, 0], P[:, 2], P[:, 1]], 1).astype(np.float32)) if False else None,
+            chunks=[{k: v for k, v in c.items()} for c in chunks], roads=roads, trees=tree_off, ntrees=len(trees), buildings=blds,
+            wp=[w for w in d['wp'] if w['i'] <= d['drawTo']], hairpins=[h for h in d['hairpins'] if h[0] <= d['drawTo']], streets=d['streets'])
+# route apart (x, y, z)
+rp = np.stack([P[:, 0], P[:, 2], P[:, 1]], 1).astype(np.float32)
+open(OUT + '/route.bin', 'wb').write(rp.tobytes())
+json.dump(meta, open(OUT + '/meta.json', 'w'), separators=(',', ':'))
+print('mesh.bin', blob.tell() / 1e6, 'MB; bomen', len(trees), '; gebouwcellen', len(blds), '; wegstukken', len(roads))

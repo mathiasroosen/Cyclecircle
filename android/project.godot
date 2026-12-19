@@ -1,0 +1,48 @@
+; Cyclecircle voor Android (Godot 4.8)
+config_version=5
+
+[application]
+
+config/name="Cyclecircle"
+config/description="Indoor fietsen op echte bergen"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.8", "Mobile")
+config/icon="res://icon.png"
+config/quit_on_go_back=false
+boot_splash/bg_color=Color(0.06, 0.08, 0.11, 1)
+boot_splash/show_image=false
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=800
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=4
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/cyclecircle_ble/plugin.cfg")
+
+[input_devices]
+
+pointing/emulate_touch_from_mouse=true
+
+[rendering]
+
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+textures/vram_compression/import_etc2_astc=true
+textures/default_filters/anisotropic_filtering_level=3
+anti_aliasing/quality/msaa_3d=1
+lights_and_shadows/directional_shadow/size=4096
+lights_and_shadows/directional_shadow/size.mobile=4096
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality.mobile=2
+environment/defaults/default_clear_color=Color(0.55, 0.68, 0.85, 1)
+
+[shader_globals]
+
+dbg={
+"type": "float",
+"value": 0.0
+}
