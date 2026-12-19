@@ -622,6 +622,56 @@ function roadWalls(r, th, to, W = 3.75) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
   const m = new THREE.Mesh(g, wallStoneMat); m.castShadow = m.receiveShadow = true; return m;
 }
+// Bergweg: berm van grind en aarde die naar het terrein uitloopt (doorzichtig naar buiten)
+const shoulderTex = canvasTex(64, 128, (x, w, h) => {
+  const id = x.createImageData(w, h);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const t = i / (w - 1), n = Math.random(), g = 95 + n * 70, k = (j * w + i) * 4;
+    id.data[k] = g + 8; id.data[k + 1] = g + 2; id.data[k + 2] = g - 10;
+    id.data[k + 3] = 255 * Math.max(0, Math.min(1, (1 - t) * 1.6 - (Math.random() < .25 ? .35 * t : 0)));
+  }
+  x.putImageData(id, 0, 0);
+});
+function shoulders(r, th, to) {
+  const v = [], uv = [], idx = []; let n = 0;
+  for (const side of [1, -1]) for (let i = 0; i <= to; i += 2) {
+    const p = r.pts[i % r.N], q = r.pts[(i + 1) % r.N], o = r.pts[(i - 1 + r.N) % r.N], dx = q[0] - o[0], dz = q[1] - o[1], l = Math.hypot(dx, dz) || 1;
+    const nx = -dz / l * side, nz = dx / l * side, y = r.h[i % r.N] + .17, a = 3.55, b = 3.55 + 1.3 + ((i * 7919) % 13) / 13 * .6;
+    const xo = p[0] + nx * b, zo = p[1] + nz * b;
+    v.push(p[0] + nx * a, y, p[1] + nz * a, xo, Math.min(y, th(xo, zo) + .3), zo); uv.push(0, r.s[i % r.N] / 4, 1, r.s[i % r.N] / 4);
+    if (i) idx.push(n - 2, n - 1, n, n - 1, n + 1, n); n += 2;
+    if (i + 2 > to) n += 0;
+  }
+  // de tweede kant begint een nieuwe strook: de verbindende driehoeken tussen beide kanten weglaten
+  const half = (Math.floor(to / 2) + 1) * 2, keep = [];
+  for (let k = 0; k < idx.length; k += 6) { const a = idx[k]; if (a === half - 2) continue; keep.push(...idx.slice(k, k + 6)); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(keep); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: shoulderTex, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })); m.receiveShadow = true; m.renderOrder = 3; return m;
+}
+// Gras langs de bergweg: smalle kaarten met halmen in gedempte alpenkleuren, alleen op flauwe hellingen onder de rotsgrens
+const alpGrassTex = canvasTex(128, 64, (x, w, h) => {
+  x.clearRect(0, 0, w, h);
+  for (let i = 0; i < 140; i++) {
+    const bx = Math.random() * w, lean = (Math.random() - .5) * 14, hh = h * (.35 + Math.random() * .6), dry = Math.random();
+    x.strokeStyle = dry < .35 ? `hsl(${48 + Math.random() * 10},${28 + Math.random() * 15}%,${45 + Math.random() * 15}%)` : `hsl(${70 + Math.random() * 25},${25 + Math.random() * 18}%,${26 + Math.random() * 16}%)`;
+    x.lineWidth = 1 + Math.random() * 1.4; x.beginPath(); x.moveTo(bx, h); x.quadraticCurveTo(bx + lean * .3, h - hh * .5, bx + lean, h - hh); x.stroke();
+  }
+}, false);
+const alpGrassGeo = (() => { const p = []; for (let k = 0; k < 2; k++) { const g = new THREE.PlaneGeometry(.9, .42); g.translate(0, .21, 0); g.rotateY(k * Math.PI / 2); p.push(g); } const m = mergeGeometries(p); const n = m.attributes.normal; for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0); return m; })();
+function alpGrass(r, th, to, isBuilt, max) {
+  const mesh = new THREE.InstancedMesh(alpGrassGeo, new THREE.MeshLambertMaterial({ map: alpGrassTex, alphaTest: .4, side: THREE.DoubleSide }), max);
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), E = new THREE.Euler(), col = new THREE.Color(); let k = 0;
+  for (let t = 0; t < max * 4 && k < max; t++) {
+    const i = Math.floor(rnd() * to), p = r.pts[i], q = r.pts[(i + 1) % r.N], dx = q[0] - p[0], dz = q[1] - p[1], l = Math.hypot(dx, dz) || 1, side = rnd() < .5 ? 1 : -1;
+    const off = 4.6 + Math.pow(rnd(), 2) * 14, x = p[0] - dz / l * off * side, z = p[1] + dx / l * off * side;
+    if (isBuilt(x, z) || r.nearest(x, z, 6)[0] < 4.3) continue;
+    const y = th(x, z), sl = Math.hypot(th(x + 2, z) - th(x - 2, z), th(x, z + 2) - th(x, z - 2)) / 4;
+    if (sl > 1 || y > 2500 + rnd() * 150) continue;
+    E.set(0, rnd() * 3.14, 0); Q.setFromEuler(E); const sc = .7 + rnd() * .8; S.set(sc, sc * (.7 + rnd() * .6), sc); P.set(x, y + .12, z); M.compose(P, Q, S); mesh.setMatrixAt(k, M);
+    col.setRGB(.8 + rnd() * .3, .8 + rnd() * .25, .75 + rnd() * .2); mesh.setColorAt(k, col); k++;
+  }
+  mesh.count = k; mesh.receiveShadow = true; return mesh;
+}
 export function buildCity(r) {
   const w = clearWorld(); seed = 777;
   const d = r.city, G = decodeGrid(d.grid), free = !!d.free, berg = d.biome === 'berg', alp = d.biome === 'alpen', FG = decodeGrid(d.far);
@@ -756,7 +806,7 @@ export function buildCity(r) {
     const cob = (d.cob || []).filter(c => c[1] > c[0]).sort((x, y) => x[0] - y[0]);
     let at = 0; for (const [a, b] of cob) { if (a > at) w.add(ribbon(r, 3.6, .18, roadTex, 12, at, a)); w.add(ribbon(r, 3.6, .18, cobTex, 1.9, a, b)); at = b; }
     w.add(ribbon(r, 3.6, .18, roadTex, 12, at, drawTo), sidewalks(r, 3.6, 2.2, .18, i => um[i] && i <= drawTo ? 2.2 : 0));
-    if (alp) w.add(roadWalls(r, th, drawTo));
+    if (alp) w.add(roadWalls(r, th, drawTo), shoulders(r, th, drawTo));
   }
 
   // Gebouwen: gevels met ramen, schuine daken bij kleine panden
@@ -988,6 +1038,7 @@ export function buildCity(r) {
     }
   }
   const conifers = alp ? coniferSet(Math.max(1, (d.trees || []).length / 3)) : null;
+  if (alp) w.add(alpGrass(r, th, drawTo, isBuilt, cfg.quality === 'laag' ? 6000 : cfg.quality === 'hoog' ? 30000 : 16000));
   if (alp && d.trees) { // echte boomtoppen uit LiDAR (DSM - DTM): [x*2, z*2, hoogte]
     // de lijst staat dichtst-bij-de-weg eerst; minder bomen op lagere kwaliteit
     const T = d.trees, lim = Math.min(T.length, 3 * (cfg.quality === 'laag' ? 7000 : cfg.quality === 'hoog' ? 30000 : 16000)); for (let k = 0; k < lim; k += 3) { const x = T[k] / 2, z = T[k + 1] / 2; if (isBuilt(x, z) || r.nearest(x, z, 8)[0] < 6.5) continue; conifers.add(x, th(x, z), z, Math.min(40, Math.max(4, T[k + 2]))); }
@@ -1008,7 +1059,7 @@ export function buildCity(r) {
   if (berg) w.add(summitTower(d, r));
   w.add(...trees.meshes, ...bloom.meshes, ...lp.meshes); if (conifers) w.add(...conifers.meshes);
   if (!free) addStreetLife(w, r, um, isBuilt);
-  scene.fog.near = alp ? 900 : berg ? 500 : 160; scene.fog.far = alp ? 16000 : berg ? 7000 : 1200;
+  scene.fog.near = alp ? 350 : berg ? 500 : 160; scene.fog.far = alp ? 17000 : berg ? 7000 : 1200;
 }
 
 /* ---------- renner ---------- */

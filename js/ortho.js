@@ -22,7 +22,12 @@ const grain = sh => {
     { float d = length(vWq - cameraPosition), k = 1. - smoothstep(30., 220., d);
       float n = gn(vWq.xz * 2.3) * .5 + gn(vWq.xz * 7.1) * .3 + gn(vWq.xz * .6) * .2;
       vec3 nn = normalize(cross(dFdx(vWq), dFdy(vWq))); float steep = 1. - abs(nn.y);
-      diffuseColor.rgb *= mix(1., .6 + .8 * n, k * (.6 + .4 * steep)); }`);
+      diffuseColor.rgb *= mix(1., .6 + .8 * n, k * (.6 + .4 * steep));
+      // steile wanden (> ~60°): een luchtfoto is daar uitgerekt, dus rotsstructuur met de kleur van de foto
+      vec3 an = abs(nn); vec2 pp = an.x > an.z ? vWq.zy : vWq.xy;
+      float rk = gn(pp * .35) * .5 + gn(pp * 1.3) * .3 + gn(pp * 4.1) * .2, cr = 1. - smoothstep(.0, .06, abs(gn(pp * .55 + 3.) - .5));
+      float lum = dot(diffuseColor.rgb, vec3(.33)); vec3 rockC = mix(vec3(.4, .385, .36), vec3(.7, .68, .64), rk) * (1. - .4 * cr) * (.55 + .9 * lum);
+      diffuseColor.rgb = mix(diffuseColor.rgb, rockC, smoothstep(.5, .72, steep) * .8); }`);
 };
 const orthoMat = (o, alp) => { const m = new THREE.MeshLambertMaterial(o); if (alp) { m.onBeforeCompile = grain; m.customProgramCacheKey = () => 'grain'; } return m; };
 let S = null; // actieve sessie
@@ -120,7 +125,7 @@ function alpLayers(s, r, d, toLocal, toLL, o) {
     const vert = n => {
       if (vid.has(n)) return vid.get(n);
       const i = n % G.nx, j = (n - i) / G.nx, x = G.x0 + i * G.s, z = G.z0 + j * G.s, [lon, lat] = toLL(x, z);
-      v.push(x, road(x, z, r.th(x, z) + .3), z); uv.push(lon2t(lon, Z) - tx, 1 - (lat2t(lat, Z) - ty)); vid.set(n, v.length / 3 - 1); return v.length / 3 - 1;
+      v.push(x, road(x, z, r.th(x, z) + .1), z); uv.push(lon2t(lon, Z) - tx, 1 - (lat2t(lat, Z) - ty)); vid.set(n, v.length / 3 - 1); return v.length / 3 - 1;
     };
     for (const n of list) { const a = vert(n), b = vert(n + 1), c = vert(n + G.nx), e = vert(n + G.nx + 1); idx.push(a, c, b, b, c, e); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
@@ -130,7 +135,7 @@ function alpLayers(s, r, d, toLocal, toLL, o) {
   // eerst wat dicht bij de start ligt
   const p0 = r.pts[0], dd = e => { const p = e[3].geometry.boundingSphere || (e[3].geometry.computeBoundingSphere(), e[3].geometry.boundingSphere); return Math.hypot(p.center.x - p0[0], p.center.z - p0[1]); };
   s.queue.push(...mid.sort((a, b) => dd(a) - dd(b)), ...far);
-  s.zc = 15; s.nearLift = .5;
+  s.zc = 15; s.nearLift = .18;
 }
 
 function pump(s) {
