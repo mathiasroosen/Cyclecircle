@@ -243,6 +243,99 @@ for k, bl in cells.items():
     org = pos.mean(0).astype(np.float32)
     blds.append(dict(org=[float(v) for v in org], pos=put(pos - org), nrm=put(nr), uv=put(uv), roof=put(col), c=[float(pos[:, 0].mean()), float(pos[:, 1].mean()), float(pos[:, 2].mean())]))
 
+
+# ---------- gras langs de weg (kleur uit de luchtfoto) ----------
+_imgcache = {}
+def ortho_px(lon, lat):
+    fx, fy = ll2t(lon, lat, 17); cx, cy = int(fx // 4), int(fy // 4)
+    k = f'15_{cx}_{cy}'
+    if k not in _imgcache:
+        f = f'{OUT}/ortho/{k}.jpg'
+        _imgcache[k] = np.asarray(Image.open(f).convert('RGB')) if os.path.exists(f) and os.path.exists(f'{OUT}/ortho/{k}_lo.jpg') else None
+    im = _imgcache[k]
+    if im is None: return None
+    px = int((fx - cx * 4) * 256); py = int((fy - cy * 4) * 256)
+    return im[min(1023, max(0, py)), min(1023, max(0, px))]
+rng = np.random.default_rng(11)
+gr = []; walls_l = []; walls_r = []
+for i in range(0, len(dense) - 2, 2):
+    p0 = dense[i]; t_ = dense[min(len(dense) - 1, i + 2)] - dense[max(0, i - 2)]
+    t2 = t_[:2] / (np.linalg.norm(t_[:2]) + 1e-9); nrm_ = np.array([-t2[1], t2[0]])
+    for side in (-1, 1):
+        for off in np.arange(4.2, 11.5, 1.1):
+            o = off + rng.uniform(-.4, .4); a = p0[:2] + nrm_ * side * o + t2 * rng.uniform(-.8, .8)
+            if rtree.query(a)[0] < 3.9: continue
+            lon, lat = to_ll(a[0], a[1]); c = ortho_px(lon, lat)
+            if c is None: continue
+            r_, g_, b_ = [int(v) for v in c]
+            if not (g_ > r_ * 1.02 and g_ > b_ * 1.05 and 35 < g_ < 200): continue
+            gr.append((a[0], a[1], r_ / 255, g_ / 255, b_ / 255))
+gr = np.array(gr, np.float64)
+gy, _ = height(gr[:, 0], gr[:, 1])
+grass = np.stack([gr[:, 0], gy, gr[:, 1], gr[:, 2], gr[:, 3], gr[:, 4]], 1).astype(np.float32)
+grass_off = put(grass)
+print('graspollen', len(grass))
+
+# ---------- stenen muurtjes aan de dalkant ----------
+def wall_pieces():
+    out = []
+    for side in (-1, 1):
+        run = []
+        def flush():
+            if len(run) > 3: out.append((side, list(run)))
+            run.clear()
+        for i in range(0, len(P)):
+            q = P[i]; nn = nrm2[i]
+            a = q[:2] + nn * side * (W + .9); b = q[:2] + nn * side * (W + 7)
+            hb_, _ = height(np.array([b[0]]), np.array([b[1]]))
+            if rtree.query(b)[0] < 6.5: flush(); continue
+            if q[2] - hb_[0] > 1.4: run.append(i)
+            else: flush()
+        flush()
+    return out
+pieces = wall_pieces()
+wall_meshes = []
+for side, idxs in pieces:
+    for k0 in range(0, len(idxs) - 1, 120):
+        ii = idxs[k0:k0 + 121]
+        if len(ii) < 3: continue
+        pos, nr, uv, tri = [], [], [], []
+        L = 0.0
+        for j, i in enumerate(ii):
+            q = P[i]; nn = nrm2[i] * side; y = q[2]
+            inner = q[:2] + nn * (W + .75); outer = q[:2] + nn * (W + 1.2)
+            if j > 0: L += math.hypot(*(P[i, :2] - P[ii[j - 1], :2]))
+            top = y + .62; low = y - 1.6
+            u = L / 1.6
+            # vier hoekpunten per doorsnede: binnen-onder, binnen-boven, buiten-boven, buiten-onder (met eigen normalen per vlak)
+            for (pt, yy, n_, v) in ((inner, y - .3, (-nn[0], 0, -nn[1]), .55), (inner, top, (-nn[0], 0, -nn[1]), 0),
+                                    (inner, top, (0, 1, 0), 0), (outer, top, (0, 1, 0), .28),
+                                    (outer, top, (nn[0], 0, nn[1]), 0), (outer, low, (nn[0], 0, nn[1]), 1.4)):
+                pos.append((pt[0], yy, pt[1])); nr.append(n_); uv.append((u, v))
+        m = len(ii)
+        for j in range(m - 1):
+            for f in range(3):
+                a0 = j * 6 + f * 2; a1 = a0 + 1; b0 = a0 + 6; b1 = a1 + 6
+                tri += [a0, b0, a1, a1, b0, b1] if side > 0 else [a0, a1, b0, a1, b1, b0]
+        pos = np.array(pos, np.float32); org = pos.mean(0).astype(np.float32)
+        wall_meshes.append(dict(org=[float(v) for v in org], pos=put(pos - org), nrm=put(np.array(nr, np.float32)), uv=put(np.array(uv, np.float32)), idx=put(np.array(tri, np.int32))))
+# steunmuren: verticale stenen wand onder beide wegranden (zichtbaar waar het terrein lager ligt)
+for k0 in range(0, len(P) - 1, 150):
+    ii = list(range(k0, min(len(P), k0 + 151)))
+    for side in (-1, 1):
+        pos, nr, uv, tri = [], [], [], []; L = 0.0
+        for j, i in enumerate(ii):
+            q = P[i]; nn = nrm2[i] * side; e = q[:2] + nn * (W + .8)
+            if j > 0: L += math.hypot(*(P[i, :2] - P[ii[j - 1], :2]))
+            for yy, v in ((q[2] - .2, 0), (q[2] - 5.0, 3.0)):
+                pos.append((e[0], yy, e[1])); nr.append((nn[0], 0, nn[1])); uv.append((L / 1.6, v))
+        for j in range(len(ii) - 1):
+            a0 = j * 2; a1 = a0 + 1; b0 = a0 + 2; b1 = a0 + 3
+            tri += [a0, b0, a1, a1, b0, b1] if side > 0 else [a0, a1, b0, a1, b1, b0]
+        pos = np.array(pos, np.float32); org = pos.mean(0).astype(np.float32)
+        wall_meshes.append(dict(org=[float(v) for v in org], pos=put(pos - org), nrm=put(np.array(nr, np.float32)), uv=put(np.array(uv, np.float32)), idx=put(np.array(tri, np.int32))))
+print('muurstukken', len(wall_meshes))
+
 # hoogteraster voor de app (camera boven het terrein houden): 12 m over het fijne gebied, 60 m daarbuiten
 def hgrid(g, step):
     xs = g['x0'] + np.arange(g['nx']) * g['s']; zs = g['z0'] + np.arange(g['nz']) * g['s']
@@ -253,7 +346,7 @@ open(OUT + '/mesh.bin', 'wb').write(blob.getvalue())
 meta = dict(name=d['name'], o=d['o'], KX=KX, KZ=KZ, credit=d['credit'] + ' · Luchtfoto © Provincie Bozen-Südtirol 2023 (CC BY 4.0)',
             route=put(np.stack([P[:, 0], P[:, 2], P[:, 1]], 1).astype(np.float32)) if False else None,
             chunks=[{k: v for k, v in c.items()} for c in chunks], roads=roads, trees=tree_off, ntrees=len(trees), buildings=blds,
-            heights=heights, wp=[w for w in d['wp'] if w['i'] <= d['drawTo']], hairpins=[h for h in d['hairpins'] if h[0] <= d['drawTo']], streets=d['streets'])
+            heights=heights, grass=grass_off, ngrass=len(grass), walls=wall_meshes, wp=[w for w in d['wp'] if w['i'] <= d['drawTo']], hairpins=[h for h in d['hairpins'] if h[0] <= d['drawTo']], streets=d['streets'])
 # route apart (x, y, z)
 rp = np.stack([P[:, 0], P[:, 2], P[:, 1]], 1).astype(np.float32)
 open(OUT + '/route.bin', 'wb').write(rp.tobytes())

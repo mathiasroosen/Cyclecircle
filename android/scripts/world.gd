@@ -17,6 +17,8 @@ var quality := 1                  # 0 laag, 1 middel, 2 hoog
 
 var terrain_shader: Shader = preload("res://shaders/terrain.gdshader")
 var detail_tex: Texture2D = preload("res://tex/detail.png")
+var grass_d: Texture2D = preload("res://tex/grass_detail.png")
+var rock_d: Texture2D = preload("res://tex/rock_detail.png")
 var _idx_cache := {}
 var _uv_cache := {}
 var _hi_chunks: Array = []        # [{mat, path, lo, center, state}]
@@ -60,7 +62,11 @@ func load_world(path: String, q: int) -> void:
 	progress.emit(0.62, "Weg")
 	await get_tree().process_frame
 	_build_roads()
-	progress.emit(0.7, "Bomen")
+	_build_walls()
+	progress.emit(0.68, "Gras")
+	await get_tree().process_frame
+	_build_grass()
+	progress.emit(0.75, "Bomen")
 	await get_tree().process_frame
 	_build_trees()
 	progress.emit(0.85, "Gebouwen")
@@ -73,14 +79,12 @@ func _build_env() -> void:
 	var we := WorldEnvironment.new()
 	env = Environment.new()
 	var sky := Sky.new()
-	var sm := PhysicalSkyMaterial.new()
-	sm.rayleigh_coefficient = 1.6
-	sm.mie_coefficient = 0.004
-	sm.turbidity = 6.0
-	sm.ground_color = Color(0.25, 0.27, 0.22)
-	sm.energy_multiplier = 1.0
+	var sm := ShaderMaterial.new()
+	sm.shader = preload("res://shaders/sky.gdshader")
+	sm.set_shader_parameter("noise", detail_tex)
 	sky.sky_material = sm
-	sky.radiance_size = Sky.RADIANCE_SIZE_128
+	sky.radiance_size = Sky.RADIANCE_SIZE_64
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
@@ -93,9 +97,9 @@ func _build_env() -> void:
 	env.glow_bloom = 0.04
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	env.fog_light_color = Color(0.7, 0.78, 0.88)
-	env.fog_density = 0.000045
-	env.fog_aerial_perspective = 0.55
+	env.fog_light_color = Color(0.72, 0.79, 0.88)
+	env.fog_density = 0.00006
+	env.fog_aerial_perspective = 0.7
 	env.fog_sky_affect = 0.15
 	env.fog_height = 2200.0
 	env.fog_height_density = 0.0
@@ -105,9 +109,9 @@ func _build_env() -> void:
 	we.environment = env
 	add_child(we)
 	sun = DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-38, -35, 0)
+	sun.rotation_degrees = Vector3(-42, -150, 0)
 	sun.light_energy = 1.05
-	sun.light_color = Color(1.0, 0.96, 0.9)
+	sun.light_color = Color(1.0, 0.95, 0.88)
 	sun.shadow_enabled = quality >= 1
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if quality >= 2 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 260.0 if quality >= 2 else 160.0
@@ -164,6 +168,8 @@ func _build_chunk(c: Dictionary) -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = terrain_shader
 	mat.set_shader_parameter("detail", detail_tex)
+	mat.set_shader_parameter("grass_d", grass_d)
+	mat.set_shader_parameter("rock_d", rock_d)
 	var name: String = "%d_%d_%d" % [int(c["z"]), int(c["x"]), int(c["y"])]
 	var hi := int(c["tex"]) == 17
 	var base_path := dir + "/ortho/" + name + ("_lo.jpg" if hi else ".jpg")
@@ -252,6 +258,89 @@ func _build_roads() -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.visibility_range_end = 5000.0
 		add_child(mi)
+
+# ---------- muurtjes ----------
+func _build_walls() -> void:
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://shaders/wall.gdshader")
+	mat.set_shader_parameter("stone", preload("res://tex/stonewall.png"))
+	mat.set_shader_parameter("stone_n", preload("res://tex/stonewall_n.png"))
+	mat.set_shader_parameter("detail", detail_tex)
+	for r in meta.get("walls", []):
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = _slice(r["pos"]).to_vector3_array()
+		arr[Mesh.ARRAY_NORMAL] = _slice(r["nrm"]).to_vector3_array()
+		arr[Mesh.ARRAY_TEX_UV] = _slice(r["uv"]).to_vector2_array()
+		arr[Mesh.ARRAY_INDEX] = _slice(r["idx"]).to_int32_array()
+		var m := ArrayMesh.new()
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		m.regen_normal_maps()
+		var mi := MeshInstance3D.new()
+		mi.position = Vector3(r["org"][0], r["org"][1], r["org"][2])
+		mi.mesh = m
+		mi.material_override = mat
+		mi.visibility_range_end = 2500.0
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+
+# ---------- gras langs de weg ----------
+func _grass_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in 3:
+		var a := PI / 3.0 * k
+		var dx := Vector3(cos(a), 0, sin(a)) * 0.5
+		var up := Vector3(0, 0.55, 0)
+		var q := [[-dx, Vector2(0, 1)], [dx, Vector2(1, 1)], [dx + up, Vector2(1, 0)], [-dx, Vector2(0, 1)], [dx + up, Vector2(1, 0)], [-dx + up, Vector2(0, 0)]]
+		for v in q:
+			st.set_uv(v[1])
+			st.set_normal(Vector3.UP)
+			st.add_vertex(v[0])
+	return st.commit()
+
+func _build_grass() -> void:
+	if quality == 0 or not meta.has("grass"):
+		return
+	var n := int(meta["ngrass"])
+	var data := _slice(meta["grass"]).to_float32_array()
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://shaders/grass.gdshader")
+	mat.set_shader_parameter("tex", preload("res://tex/grass.png"))
+	var mesh := _grass_mesh()
+	var cells := {}
+	for i in n:
+		var key := Vector2i(int(floor(data[i * 6] / 150.0)), int(floor(data[i * 6 + 2] / 150.0)))
+		if not cells.has(key):
+			cells[key] = []
+		cells[key].append(i)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var per := 2 if quality >= 2 else 1
+	for key in cells:
+		var list: Array = cells[key]
+		var cen := Vector3((key.x + 0.5) * 150.0, data[list[0] * 6 + 1], (key.y + 0.5) * 150.0)
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = mesh
+		mm.instance_count = list.size() * per
+		var k := 0
+		for j in list:
+			for r in per:
+				var s := rng.randf_range(0.7, 1.4)
+				var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.8, 1.3), s))
+				var off := Vector3(rng.randf_range(-0.5, 0.5), -0.05, rng.randf_range(-0.5, 0.5)) * float(r)
+				mm.set_instance_transform(k, Transform3D(b, Vector3(data[j * 6], data[j * 6 + 1], data[j * 6 + 2]) + off - cen))
+				mm.set_instance_custom_data(k, Color(data[j * 6 + 3], data[j * 6 + 4], data[j * 6 + 5], rng.randf()))
+				k += 1
+		var mmi := MultiMeshInstance3D.new()
+		mmi.position = cen
+		mmi.multimesh = mm
+		mmi.material_override = mat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 230.0
+		add_child(mmi)
 
 # ---------- bomen ----------
 func _tree_mesh() -> ArrayMesh:

@@ -91,3 +91,75 @@ a = np.asarray(im).astype(np.float32); a[..., 3] = np.where(a[..., 3] > 0, 255, 
 a[..., :3] = np.where(a[..., 3:] > 0, a[..., :3], [60, 85, 35])
 Image.fromarray(a.astype(np.uint8)).save(f'{OUT}/grass.png')
 print('ok')
+
+# ---- close-up detail: gras en grind/rots (grijswaarden, gemiddeld ~0.5, naadloos) ----
+def seamless_strokes(n, count, seed, lmin, lmax, width):
+    r = random.Random(seed); im = Image.new('L', (n, n), 128); dr = ImageDraw.Draw(im)
+    for k in range(count):
+        x = r.uniform(0, n); y = r.uniform(0, n); l = r.uniform(lmin, lmax); a = r.uniform(-2.6, -0.5)
+        v = int(r.uniform(60, 220))
+        for ox in (-n, 0, n):
+            for oy in (-n, 0, n):
+                dr.line([(x + ox, y + oy), (x + ox + math.cos(a) * l, y + oy + math.sin(a) * l)], fill=v, width=width)
+    return np.asarray(im, np.float32) / 255
+g = seamless_strokes(512, 9000, 21, 6, 18, 2) * .7 + fbm(512, 6, 22) * .3
+g = (g - g.mean()) / (g.std() + 1e-6) * .16 + .5
+Image.fromarray((np.clip(g, 0, 1) * 255).astype(np.uint8)).save(f'{OUT}/grass_detail.png')
+# grind: voronoi-stenen
+n = 512; r = np.random.default_rng(23); pts = r.random((900, 2)) * n
+yy, xx = np.mgrid[0:n, 0:n]
+best = np.full((n, n), 1e9); second = np.full((n, n), 1e9); val = np.zeros((n, n))
+shade = r.uniform(.25, .85, len(pts))
+for k, (px, py) in enumerate(pts):
+    dx = np.minimum(np.abs(xx - px), n - np.abs(xx - px)); dy = np.minimum(np.abs(yy - py), n - np.abs(yy - py))
+    d = dx * dx + dy * dy
+    m = d < best; second = np.where(m, best, np.minimum(second, d)); val = np.where(m, shade[k], val); best = np.where(m, d, best)
+edge = np.clip((np.sqrt(second) - np.sqrt(best)) / 4, 0, 1)
+rock = val * (.55 + .45 * edge) + fbm(n, 7, 24) * .25
+rock = (rock - rock.mean()) / (rock.std() + 1e-6) * .17 + .5
+Image.fromarray((np.clip(rock, 0, 1) * 255).astype(np.uint8)).save(f'{OUT}/rock_detail.png')
+# grasspol-kaart: dichter en fijner
+im = Image.new('RGBA', (256, 256), (0, 0, 0, 0)); dr = ImageDraw.Draw(im)
+for k in range(420):
+    x = random.uniform(10, 246); h = random.uniform(70, 250); lean = random.uniform(-40, 40)
+    gg = random.uniform(.55, 1.15); c = (int(95 * gg), int(118 * gg), int(55 * gg), 255)
+    if random.random() < .22: c = (int(150 * gg), int(140 * gg), int(85 * gg), 255)
+    pts_ = [(x + lean * (t ** 1.6), 256 - h * t) for t in np.linspace(0, 1, 8)]
+    for j in range(7): dr.line([pts_[j], pts_[j + 1]], fill=c, width=max(1, int(3 - j * .35)))
+a = np.asarray(im).astype(np.float32); a[..., 3] = np.where(a[..., 3] > 0, 255, 0)
+yy = np.linspace(0, 1, 256)[:, None, None]; a[..., :3] *= (.55 + .55 * (1 - yy))  # onderaan donkerder
+a[..., :3] = np.where(a[..., 3:] > 0, a[..., :3], [70, 90, 40])
+Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).save(f'{OUT}/grass.png')
+print('detail ok')
+
+# ---- natuurstenen muur (breuksteen): kleur + normal map ----
+n = 512; r = np.random.default_rng(31)
+# rijen stenen met wisselende maat
+pts = []; y = 0
+while y < n:
+    hgt = r.uniform(26, 48); x = r.uniform(0, 30)
+    while x < n:
+        wdt = r.uniform(36, 80); pts.append((x + wdt / 2, y + hgt / 2, wdt, hgt)); x += wdt + r.uniform(2, 6)
+    y += hgt + r.uniform(2, 5)
+P_ = np.array(pts); yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+best = np.full((n, n), 1e9, np.float32); second = np.full((n, n), 1e9, np.float32); idx = np.zeros((n, n), np.int32)
+for k, (px, py, w_, h_) in enumerate(P_):
+    dx = np.minimum(np.abs(xx - px), n - np.abs(xx - px)) / (w_ / 2); dy = np.minimum(np.abs(yy - py), n - np.abs(yy - py)) / (h_ / 2)
+    d = np.sqrt(dx * dx * .8 + dy * dy * 1.2)
+    m = d < best; second = np.where(m, best, np.minimum(second, d)); idx = np.where(m, k, idx); best = np.where(m, d, best)
+gap = np.clip((second - best) * 9, 0, 1)
+bump = np.clip(1 - best ** 2 * .5, 0, 1) * gap
+tone = r.uniform(.75, 1.15, len(P_))[idx]; hue = r.uniform(-.04, .04, len(P_))[idx]
+nz = fbm(n, 7, 32)
+base = (.42 + nz * .18) * tone
+alb = np.stack([base * (1 + hue + .03), base * (1 + hue * .5), base * (.92 - hue)], -1)
+mortar = np.array([.30, .29, .27]) * (.8 + nz[..., None] * .4)
+alb = alb * gap[..., None] + mortar * (1 - gap[..., None])
+alb *= (.75 + .25 * bump)[..., None]
+alb *= (.8 + .4 * np.random.default_rng(33).random((n, n)) ** 1.5)[..., None] * (.85 + .3 * fbm(n, 8, 34))[..., None]
+Image.fromarray((np.clip(alb, 0, 1) * 255).astype(np.uint8)).save(f'{OUT}/stonewall.png')
+hgt = bump * .8 + nz * .2
+gx = (np.roll(hgt, -1, 1) - np.roll(hgt, 1, 1)) * 3; gy = (np.roll(hgt, -1, 0) - np.roll(hgt, 1, 0)) * 3
+nm = np.stack([-gx, gy, np.ones_like(gx)], -1); nm /= np.linalg.norm(nm, axis=-1, keepdims=True)
+Image.fromarray(((nm * .5 + .5) * 255).astype(np.uint8)).save(f'{OUT}/stonewall_n.png')
+print('muur ok')

@@ -23,7 +23,7 @@ var last_y := NAN
 var weight := 75.0
 var bike_kg := 9.0
 var quality := 1
-var cam_mode := 0
+var cam_mode := 1
 var heading := Vector3.FORWARD
 var _p_hist: Array[float] = []
 var _stream_t := 0.0
@@ -268,6 +268,14 @@ func _build_ui() -> void:
 	hud.add_child(demo_box)
 	demo_box.add_child(_button("−25 W", func(): ble.demo_target = maxf(0, ble.demo_target - 25), 18))
 	demo_box.add_child(_button("+25 W", func(): ble.demo_target = minf(600, ble.demo_target + 25), 18))
+	var vig := ColorRect.new()
+	vig.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vm := ShaderMaterial.new()
+	vm.shader = preload("res://shaders/vignette.gdshader")
+	vig.material = vm
+	hud.add_child(vig)
+	hud.move_child(vig, 0)
 	profile = preload("res://scripts/profile.gd").new()
 	profile.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	profile.offset_top = -120
@@ -350,7 +358,7 @@ func _start_ride() -> void:
 	world.add_child(rider)
 	rider.build()
 	cam = Camera3D.new()
-	cam.fov = 62.0
+	cam.fov = 68.0
 	cam.near = 0.15
 	cam.far = 30000.0
 	world.add_child(cam)
@@ -469,8 +477,12 @@ func _update_rider(dt: float) -> void:
 			cp.y = maxf(cp.y, world.height_at(mid.x, mid.z) + 2.0)
 			target_look = (p + heading * 7.0).lerp(look_ahead, 0.35) + Vector3(0, 1.0, 0)
 		1:
-			cp = p + Vector3(0, 1.55, 0) + heading * 0.2
-			target_look = world.pos_at(dist + 25.0) + right * 1.5 + Vector3(0, 1.3, 0)
+			# ooghoogte zoals een fietsvideo, met lichte deining op het ritme van de trapbeweging
+			var bob := sin(rider.crank * 2.0) * 0.012 * minf(1.0, ble.cadence / 60.0)
+			var sway := sin(rider.crank) * 0.018 * minf(1.0, ble.power / 250.0)
+			cp = p + Vector3(0, 1.62 + bob, 0) + heading * 0.15 + right * sway
+			var ahead: Vector3 = world.pos_at(dist + 22.0) + right * 1.2
+			target_look = (p + heading * 22.0).lerp(ahead, 0.55) + Vector3(0, 1.2, 0)
 		3:
 			cp = p + Vector3(0, 700, 1)
 			target_look = p
