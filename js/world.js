@@ -438,7 +438,7 @@ function addStreetLife(w, r, um, isBuilt) {
         if (s % 6 === 0 && rnd() < .12) { const o = 3.6 + .6 + rnd() * 1.3; bucket(p[0], p[1]).ppl.push([p[0] + nx * o * side, y + .18, p[1] + nz * o * side, yaw + (rnd() < .5 ? 0 : Math.PI) + (rnd() - .5) * .6]); }
       } else for (let n = 0; n < 2; n++) {
         const o = 3.7 + rnd() * rnd() * 5, x = p[0] + nx * o * side, z = p[1] + nz * o * side;
-        if (!isBuilt(x, z)) bucket(p[0], p[1]).tuft.push([x, (r.groundAt ? r.groundAt(x, z) : y) - .05, z, rnd() * 6.28, .35 + rnd() * .4]);
+        if (!isBuilt(x, z) && r.city?.biome !== 'alpen') bucket(p[0], p[1]).tuft.push([x, (r.groundAt ? r.groundAt(x, z) : y) - .05, z, rnd() * 6.28, .35 + rnd() * .4]);
       }
     }
   }
@@ -529,25 +529,45 @@ function alpColor(out, x, y, z, slope) {
   if (y > 2950 + v * 1.5 && slope < 1.1) out.lerp(cSnow, Math.min(1, (y - 2950 - v * 1.5) / 180));
   return out;
 }
-// Naaldbomen (spar/lork) als instanties: stam en drie kegels
-const coneGeo = (() => { const p = []; for (let k = 0; k < 3; k++) { const g = new THREE.ConeGeometry(1.9 - k * .5, 3.4 - k * .5, 7, 1, true); g.translate(0, 2.6 + k * 1.9, 0); p.push(g); } return mergeGeometries(p); })();
-const coneMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+// Naaldbomen (spar/lork): drie gekruiste kaarten met een getekende spar (doorzichtig), goedkoop en natuurlijk van ver en dichtbij
+const spruceTex = (() => {
+  const W = 256, H = 512, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+  let sd = 4242; const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  x.clearRect(0, 0, W, H);
+  x.strokeStyle = '#3b2a1e'; x.lineWidth = 7; x.beginPath(); x.moveTo(W / 2, H); x.lineTo(W / 2, 24); x.stroke(); // stam
+  // takken van onder naar boven: hangend, onregelmatig, steeds korter; elke tak een waaier naaldjes
+  for (let y = H - 34; y > 14; y -= 5 + r() * 4) {
+    const t = (H - y) / H, len = (1 - t) * W * .46 * (.75 + r() * .4) + 6;
+    for (const side of [-1, 1]) {
+      if (r() < .12) continue;
+      const droop = 10 + (1 - t) * 26, ex = W / 2 + side * len, ey = y + droop * (.6 + r() * .6);
+      for (let k = 0; k < 26; k++) {
+        const a = r(), px = W / 2 + (ex - W / 2) * a, py = y + (ey - y) * a * a, L = 5 + r() * 9 * (1 - a * .4);
+        const g = 38 + r() * 34, rr = 22 + r() * 18, b = 24 + r() * 20, l = .55 + r() * .45;
+        x.strokeStyle = `rgb(${rr * l | 0},${g * l | 0},${b * l | 0})`; x.lineWidth = 1.6 + r() * 1.6;
+        x.beginPath(); x.moveTo(px, py); x.lineTo(px + (r() - .5) * L, py + L * (.4 + r() * .6)); x.stroke();
+      }
+    }
+  }
+  // lichtere toppen van de takken (zon van boven)
+  x.globalCompositeOperation = 'source-atop'; const gr = x.createLinearGradient(0, 0, W, 0);
+  gr.addColorStop(0, 'rgba(0,0,0,.25)'); gr.addColorStop(.45, 'rgba(120,150,90,.12)'); gr.addColorStop(1, 'rgba(0,0,0,.3)'); x.fillStyle = gr; x.fillRect(0, 0, W, H);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+})();
+const spruceGeo = (() => { const p = []; for (let k = 0; k < 3; k++) { const g = new THREE.PlaneGeometry(.46, 1); g.translate(0, .5, 0); g.rotateY(k * Math.PI / 3); p.push(g); } const m = mergeGeometries(p); const n = m.attributes.normal; for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0); return m; })();
+const spruceMat = new THREE.MeshLambertMaterial({ map: spruceTex, alphaTest: .45, side: THREE.DoubleSide });
 function coniferSet(max) {
-  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(.12, .22, 2.4, 5), new THREE.MeshLambertMaterial({ color: 0x4a3626 }), max);
-  const crown = new THREE.InstancedMesh(coneGeo, coneMat, max);
-  for (const m of [trunk, crown]) { m.castShadow = true; m.receiveShadow = true; m.count = 0; }
+  const crown = new THREE.InstancedMesh(spruceGeo, spruceMat, max);
+  crown.castShadow = true; crown.receiveShadow = true; crown.count = 0;
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), E = new THREE.Euler(), col = new THREE.Color();
   return {
-    meshes: [trunk, crown],
-    add(x, y, z, s) {
-      const k = trunk.count; if (k >= max) return;
-      E.set(0, rnd() * 6.28, 0); Q.setFromEuler(E);
-      S.set(s, s, s); P.set(x, y + 1.2 * s, z); M.compose(P, Q, S); trunk.setMatrixAt(k, M);
-      const sw = s * (.8 + rnd() * .35); S.set(sw, s, sw); P.set(x, y, z); M.compose(P, Q, S); crown.setMatrixAt(k, M);
-      // sparren donker blauwgroen, lorken lichter
-      if (rnd() < .15) col.setHSL(.2 + rnd() * .04, .3, .2 + rnd() * .04); else col.setHSL(.32 + rnd() * .05, .3, .1 + rnd() * .04);
-      crown.setColorAt(k, col);
-      trunk.count = crown.count = k + 1;
+    meshes: [crown],
+    add(x, y, z, h) {
+      const k = crown.count; if (k >= max) return;
+      E.set(0, rnd() * 6.28, 0); Q.setFromEuler(E); const w = h * (.85 + rnd() * .35);
+      S.set(w, h, w); P.set(x, y - .3, z); M.compose(P, Q, S); crown.setMatrixAt(k, M);
+      if (rnd() < .14) col.setRGB(1.25, 1.3, .95); else col.setRGB(.85 + rnd() * .3, .9 + rnd() * .25, .85 + rnd() * .2); // lorken lichter
+      crown.setColorAt(k, col); crown.count = k + 1;
     },
   };
 }
@@ -566,16 +586,27 @@ function hairpinSign(n) {
   g.traverse(o => { o.castShadow = true; }); return g;
 }
 // Stenen keermuren langs bergwegen: van de wegrand tot op het terrein, met een lage borstwering waar het steil wegvalt
-const wallStoneMat = PBR ? new THREE.MeshStandardMaterial({ color: 0x9d968a, map: stoneTex, roughness: .95, side: THREE.DoubleSide }) : new THREE.MeshLambertMaterial({ color: 0x9d968a, map: stoneTex, side: THREE.DoubleSide });
+const rubbleTex = canvasTex(256, 256, (x, w, h) => { // onregelmatige grijze breuksteen met donkere voegen
+  x.fillStyle = '#6b665e'; x.fillRect(0, 0, w, h);
+  for (let i = 0; i < 300; i++) {
+    const cx = rnd() * w, cy = rnd() * h, rx = 7 + rnd() * 16, ry = 5 + rnd() * 9, g = 150 + rnd() * 60, tint = rnd() * 14;
+    for (const [ox, oy] of [[0, 0], [w, 0], [-w, 0], [0, h], [0, -h]]) {
+      x.fillStyle = `rgb(${g + tint | 0},${g + tint * .6 | 0},${g - 6 | 0})`; x.beginPath();
+      for (let k = 0; k < 7; k++) { const a = k / 7 * 6.283, q = .75 + rnd() * .3; x.lineTo(cx + ox + Math.cos(a) * rx * q, cy + oy + Math.sin(a) * ry * q); } x.fill();
+    }
+  }
+  speckle(x, w, h, 2500, ['rgba(0,0,0,.18)', 'rgba(255,255,255,.12)', 'rgba(90,110,60,.25)'], 1.5);
+});
+const wallStoneMat = PBR ? new THREE.MeshStandardMaterial({ color: 0xd8d3ca, map: rubbleTex, roughness: .97, side: THREE.DoubleSide }) : new THREE.MeshLambertMaterial({ color: 0xd8d3ca, map: rubbleTex, side: THREE.DoubleSide });
 function roadWalls(r, th, to, W = 3.75) {
   const v = [], uv = [], idx = []; let n = 0;
-  const quad = (ax, ay0, ay1, az, bx, by0, by1, bz, u0, u1) => { v.push(ax, ay0, az, ax, ay1, az, bx, by0, bz, bx, by1, bz); uv.push(u0, ay0 / 2, u0, ay1 / 2, u1, by0 / 2, u1, by1 / 2); idx.push(n, n + 2, n + 1, n + 1, n + 2, n + 3); n += 4; };
+  const quad = (ax, ay0, ay1, az, bx, by0, by1, bz, u0, u1) => { v.push(ax, ay0, az, ax, ay1, az, bx, by0, bz, bx, by1, bz); uv.push(u0, ay0 / 3, u0, ay1 / 3, u1, by0 / 3, u1, by1 / 3); idx.push(n, n + 2, n + 1, n + 1, n + 2, n + 3); n += 4; };
   for (const side of [1, -1]) {
     let prev = null;
     for (let i = 0; i <= to; i += 2) {
       const p = r.pts[i % r.N], q = r.pts[(i + 1) % r.N], o = r.pts[(i - 1 + r.N) % r.N], dx = q[0] - o[0], dz = q[1] - o[1], l = Math.hypot(dx, dz) || 1;
       const nx = -dz / l * side, nz = dx / l * side, x = p[0] + nx * W, z = p[1] + nz * W, y = r.h[i % r.N] + .18, g = th(x, z), g2 = th(x + nx * 4, z + nz * 4);
-      const cur = { x, z, top: y, bot: Math.min(y, g - .4), par: g2 < y - 2.2 ? y + .75 : y, u: r.s[i % r.N] / 2 };
+      const cur = { x, z, top: y, bot: Math.min(y, g - .4), par: g2 < y - 2.2 ? y + .75 : y, u: r.s[i % r.N] / 3 };
       if (prev) {
         if (prev.bot < prev.top - .05 || cur.bot < cur.top - .05) quad(prev.x, prev.bot, prev.top, prev.z, cur.x, cur.bot, cur.top, cur.z, prev.u, cur.u);
         if (prev.par > prev.top && cur.par > cur.top) { // borstwering: buitenkant, bovenkant, binnenkant
@@ -959,7 +990,7 @@ export function buildCity(r) {
   const conifers = alp ? coniferSet(Math.max(1, (d.trees || []).length / 3)) : null;
   if (alp && d.trees) { // echte boomtoppen uit LiDAR (DSM - DTM): [x*2, z*2, hoogte]
     // de lijst staat dichtst-bij-de-weg eerst; minder bomen op lagere kwaliteit
-    const T = d.trees, lim = Math.min(T.length, 3 * (cfg.quality === 'laag' ? 4000 : cfg.quality === 'hoog' ? 16000 : 9000)); for (let k = 0; k < lim; k += 3) { const x = T[k] / 2, z = T[k + 1] / 2; if (isBuilt(x, z) || r.nearest(x, z, 8)[0] < 6.5) continue; conifers.add(x, th(x, z), z, Math.min(4, Math.max(.45, T[k + 2] / 8.8))); }
+    const T = d.trees, lim = Math.min(T.length, 3 * (cfg.quality === 'laag' ? 7000 : cfg.quality === 'hoog' ? 30000 : 16000)); for (let k = 0; k < lim; k += 3) { const x = T[k] / 2, z = T[k + 1] / 2; if (isBuilt(x, z) || r.nearest(x, z, 8)[0] < 6.5) continue; conifers.add(x, th(x, z), z, Math.min(40, Math.max(4, T[k + 2]))); }
   }
   // haarspeldbochten: nummerpaaltje aan de buitenkant
   for (const [i, n, dx, dz] of (d.hairpins || [])) {
