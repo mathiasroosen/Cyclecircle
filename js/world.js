@@ -513,9 +513,88 @@ function summitTower(d, r) {
   g.traverse(o => { o.castShadow = o.receiveShadow = true; });
   g.position.set(x, y - 2, z); return g;
 }
+// Rasters met hoogtes als base64 uint16 (decimeter); 65535 = geen fijne data (buiten de gang rond de weg)
+function decodeGrid(G) {
+  if (G && G.hb && !G.h) { const b = atob(G.hb), n = b.length >> 1, h = new Float32Array(n); for (let i = 0; i < n; i++) { const v = b.charCodeAt(2 * i) | b.charCodeAt(2 * i + 1) << 8; h[i] = v === 65535 ? NaN : v / 10; } G.h = h; }
+  return G;
+}
+// Echte bergen (biome 'alpen'): grond, rots en sneeuw op hoogte en helling
+const cForest = new THREE.Color(0x2f4a26), cMeadow = new THREE.Color(0x6f8a45), cAlpMd = new THREE.Color(0x8c9256), cRock = new THREE.Color(0x857f76), cScree = new THREE.Color(0xa39d92), cSnow = new THREE.Color(0xeef2f5);
+function alpColor(out, x, y, z, slope) {
+  const n = (Math.sin(x * .021) * Math.cos(z * .017) + 1) / 2, v = Math.sin(x * .0037 + z * .0051) * 80;
+  out.copy(cForest).lerp(cMeadow, .35 + n * .3);
+  if (y > 1900 + v) out.lerp(cAlpMd, Math.min(1, (y - 1900 - v) / 300));
+  if (y > 2350 + v) out.lerp(cScree, Math.min(1, (y - 2350 - v) / 250));
+  out.lerp(cRock, Math.min(1, Math.max(0, (slope - .75) / .5)) * (y > 1500 ? 1 : .6));
+  if (y > 2950 + v * 1.5 && slope < 1.1) out.lerp(cSnow, Math.min(1, (y - 2950 - v * 1.5) / 180));
+  return out;
+}
+// Naaldbomen (spar/lork) als instanties: stam en drie kegels
+const coneGeo = (() => { const p = []; for (let k = 0; k < 3; k++) { const g = new THREE.ConeGeometry(1.9 - k * .5, 3.4 - k * .5, 7, 1, true); g.translate(0, 2.6 + k * 1.9, 0); p.push(g); } return mergeGeometries(p); })();
+const coneMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+function coniferSet(max) {
+  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(.12, .22, 2.4, 5), new THREE.MeshLambertMaterial({ color: 0x4a3626 }), max);
+  const crown = new THREE.InstancedMesh(coneGeo, coneMat, max);
+  for (const m of [trunk, crown]) { m.castShadow = true; m.receiveShadow = true; m.count = 0; }
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), E = new THREE.Euler(), col = new THREE.Color();
+  return {
+    meshes: [trunk, crown],
+    add(x, y, z, s) {
+      const k = trunk.count; if (k >= max) return;
+      E.set(0, rnd() * 6.28, 0); Q.setFromEuler(E);
+      S.set(s, s, s); P.set(x, y + 1.2 * s, z); M.compose(P, Q, S); trunk.setMatrixAt(k, M);
+      const sw = s * (.8 + rnd() * .35); S.set(sw, s, sw); P.set(x, y, z); M.compose(P, Q, S); crown.setMatrixAt(k, M);
+      // sparren donker blauwgroen, lorken lichter
+      if (rnd() < .15) col.setHSL(.2 + rnd() * .04, .3, .2 + rnd() * .04); else col.setHSL(.32 + rnd() * .05, .3, .1 + rnd() * .04);
+      crown.setColorAt(k, col);
+      trunk.count = crown.count = k + 1;
+    },
+  };
+}
+// Stenen paaltje met het nummer van de haarspeldbocht (zoals op de Stelvio)
+const hpTex = {};
+function hairpinSign(n) {
+  const tex = hpTex[n] ||= canvasTex(128, 160, (x, w, h) => {
+    x.fillStyle = '#f3f1ea'; x.fillRect(0, 0, w, h); x.strokeStyle = '#2b2b2b'; x.lineWidth = 6; x.strokeRect(6, 6, w - 12, h - 12);
+    x.fillStyle = '#2b2b2b'; x.textAlign = 'center'; x.font = 'bold 20px sans-serif'; x.fillText('TORNANTE', w / 2, 38);
+    x.font = 'bold 84px sans-serif'; x.fillText(String(n), w / 2, 128);
+  }, false);
+  const g = new THREE.Group();
+  const post = new THREE.Mesh(new THREE.BoxGeometry(.5, 1.1, .3), new THREE.MeshLambertMaterial({ color: 0xd9d5cb })); post.position.y = .55; g.add(post);
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(.62, .78), new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide })); plate.position.set(0, 1.25, .16); g.add(plate);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(.66, .82, .06), new THREE.MeshLambertMaterial({ color: 0xbdb8ad })); back.position.set(0, 1.25, .11); g.add(back);
+  g.traverse(o => { o.castShadow = true; }); return g;
+}
+// Stenen keermuren langs bergwegen: van de wegrand tot op het terrein, met een lage borstwering waar het steil wegvalt
+const wallStoneMat = PBR ? new THREE.MeshStandardMaterial({ color: 0x9d968a, map: stoneTex, roughness: .95, side: THREE.DoubleSide }) : new THREE.MeshLambertMaterial({ color: 0x9d968a, map: stoneTex, side: THREE.DoubleSide });
+function roadWalls(r, th, to, W = 3.75) {
+  const v = [], uv = [], idx = []; let n = 0;
+  const quad = (ax, ay0, ay1, az, bx, by0, by1, bz, u0, u1) => { v.push(ax, ay0, az, ax, ay1, az, bx, by0, bz, bx, by1, bz); uv.push(u0, ay0 / 2, u0, ay1 / 2, u1, by0 / 2, u1, by1 / 2); idx.push(n, n + 2, n + 1, n + 1, n + 2, n + 3); n += 4; };
+  for (const side of [1, -1]) {
+    let prev = null;
+    for (let i = 0; i <= to; i += 2) {
+      const p = r.pts[i % r.N], q = r.pts[(i + 1) % r.N], o = r.pts[(i - 1 + r.N) % r.N], dx = q[0] - o[0], dz = q[1] - o[1], l = Math.hypot(dx, dz) || 1;
+      const nx = -dz / l * side, nz = dx / l * side, x = p[0] + nx * W, z = p[1] + nz * W, y = r.h[i % r.N] + .18, g = th(x, z), g2 = th(x + nx * 4, z + nz * 4);
+      const cur = { x, z, top: y, bot: Math.min(y, g - .4), par: g2 < y - 2.2 ? y + .75 : y, u: r.s[i % r.N] / 2 };
+      if (prev) {
+        if (prev.bot < prev.top - .05 || cur.bot < cur.top - .05) quad(prev.x, prev.bot, prev.top, prev.z, cur.x, cur.bot, cur.top, cur.z, prev.u, cur.u);
+        if (prev.par > prev.top && cur.par > cur.top) { // borstwering: buitenkant, bovenkant, binnenkant
+          const ix = nx * .45, iz = nz * .45;
+          quad(prev.x + ix, prev.top - .3, prev.par, prev.z + iz, cur.x + ix, cur.top - .3, cur.par, cur.z + iz, prev.u, cur.u);
+          quad(prev.x, prev.top, prev.par, prev.z, cur.x, cur.top, cur.par, cur.z, prev.u, cur.u);
+          v.push(prev.x, prev.par, prev.z, prev.x + ix, prev.par, prev.z + iz, cur.x, cur.par, cur.z, cur.x + ix, cur.par, cur.z + iz); uv.push(0, 0, .2, 0, 0, 1, .2, 1); idx.push(n, n + 1, n + 2, n + 1, n + 3, n + 2); n += 4;
+        }
+      }
+      prev = cur;
+    }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, wallStoneMat); m.castShadow = m.receiveShadow = true; return m;
+}
 export function buildCity(r) {
   const w = clearWorld(); seed = 777;
-  const d = r.city, G = d.grid, free = !!d.free, berg = d.biome === 'berg';
+  const d = r.city, G = decodeGrid(d.grid), free = !!d.free, berg = d.biome === 'berg', alp = d.biome === 'alpen', FG = decodeGrid(d.far);
+  const drawTo = d.drawTo || r.N; // heen-en-terugroutes: de weg maar één keer tekenen
   if (free && !d.roads) d.roads = d.edges.map(e => ({ c: e.c, p: e.p.map(q => [q[0], q[1]]) }));
   // Bebouwing rasteren (4 m) voor bomen/lantaarns
   const built = new Set(), CB = 4;
@@ -528,19 +607,43 @@ export function buildCity(r) {
   const urban = new Set(); for (const k of built) { const [a, b] = k.split(',').map(Number); urban.add(Math.floor(a * CB / 20) + ',' + Math.floor(b * CB / 20)); }
 
   // Terrein, plat onder het parcours
-  const H = G.h.slice(), fIn = Math.max(12, G.s * .8), fRamp = Math.max(28, G.s * 1.6);
+  const H = G.h.slice(), fIn = alp ? 5 : Math.max(12, G.s * .8), fRamp = alp ? 16 : Math.max(28, G.s * 1.6); // bergen: smal, anders worden gestapelde haarspeldbochten muren
   if (!free) for (let j = 0; j < G.nz; j++) for (let i = 0; i < G.nx; i++) {
-    const x = G.x0 + i * G.s, z = G.z0 + j * G.s; const [q, bi] = r.nearest(x, z, fIn + fRamp);
+    const x = G.x0 + i * G.s, z = G.z0 + j * G.s; if (H[j * G.nx + i] !== H[j * G.nx + i]) continue; const [q, bi] = r.nearest(x, z, fIn + fRamp);
     if (bi >= 0) { const t = Math.min(1, Math.max(0, (q - fIn) / fRamp)); H[j * G.nx + i] = r.h[bi] - .35 + (H[j * G.nx + i] - r.h[bi] + .35) * t; }
   }
+  if (alp && !free) { // de weg uitgraven: het terreinnet mag nergens boven het asfalt uitkomen (ook niet midden in een driehoek)
+    for (let pass = 0; pass < 3; pass++) { const need = new Float32Array(H.length); for (let k = 0; k < drawTo; k++) {
+      const p = r.pts[k], q = r.pts[(k + 1) % r.N], dx = q[0] - p[0], dz = q[1] - p[1], l = Math.hypot(dx, dz) || 1, top = r.h[k] - .3;
+      for (const o of [-4.2, -2, 0, 2, 4.2]) {
+        const x = p[0] - dz / l * o, z = p[1] + dx / l * o, fx = (x - G.x0) / G.s, fz = (z - G.z0) / G.s, i = Math.floor(fx), j = Math.floor(fz);
+        if (i < 0 || j < 0 || i >= G.nx - 1 || j >= G.nz - 1) continue;
+        const a = fx - i, b = fz - j, t = a + b < 1 ? [j * G.nx + i, j * G.nx + i + 1, (j + 1) * G.nx + i] : [(j + 1) * G.nx + i + 1, (j + 1) * G.nx + i, j * G.nx + i + 1];
+        const y = a + b < 1 ? H[t[0]] + a * (H[t[1]] - H[t[0]]) + b * (H[t[2]] - H[t[0]]) : H[t[0]] + (1 - a) * (H[t[1]] - H[t[0]]) + (1 - b) * (H[t[2]] - H[t[0]]);
+        if (y > top) for (const n of t) need[n] = Math.max(need[n], y - top);
+      }
+    } for (let n = 0; n < H.length; n++) H[n] -= need[n]; }
+  }
+  const farTh = FG ? (x, z) => {
+    const fx = Math.min(FG.nx - 1.001, Math.max(0, (x - FG.x0) / FG.s)), fz = Math.min(FG.nz - 1.001, Math.max(0, (z - FG.z0) / FG.s));
+    const i = Math.floor(fx), j = Math.floor(fz), a = fx - i, b = fz - j, v = (ii, jj) => FG.h[jj * FG.nx + ii];
+    if (a + b < 1) return v(i, j) + a * (v(i + 1, j) - v(i, j)) + b * (v(i, j + 1) - v(i, j));
+    return v(i + 1, j + 1) + (1 - a) * (v(i, j + 1) - v(i + 1, j + 1)) + (1 - b) * (v(i + 1, j) - v(i + 1, j + 1));
+  } : () => 0;
   const th = (x, z) => {
     const fx = Math.min(G.nx - 1.001, Math.max(0, (x - G.x0) / G.s)), fz = Math.min(G.nz - 1.001, Math.max(0, (z - G.z0) / G.s));
     const i = Math.floor(fx), j = Math.floor(fz), a = fx - i, b = fz - j, v = (ii, jj) => H[jj * G.nx + ii];
+    if (FG && (x < G.x0 || z < G.z0 || x > G.x0 + (G.nx - 1) * G.s || z > G.z0 + (G.nz - 1) * G.s)) return farTh(x, z);
+    if (FG) { const h = a + b < 1 ? v(i, j) + v(i + 1, j) + v(i, j + 1) : v(i + 1, j + 1) + v(i, j + 1) + v(i + 1, j); if (h !== h) return farTh(x, z); }
     // zelfde driehoeken als het terreinnet (diagonaal van (i+1,j) naar (i,j+1)), zodat alles exact op de grond staat
     if (a + b < 1) return v(i, j) + a * (v(i + 1, j) - v(i, j)) + b * (v(i, j + 1) - v(i, j));
     return v(i + 1, j + 1) + (1 - a) * (v(i, j + 1) - v(i + 1, j + 1)) + (1 - b) * (v(i + 1, j) - v(i + 1, j + 1));
   };
   r.th = th;
+  if (FG) { // voor de luchtfoto's: grof reliëf en waar het fijne raster geldt
+    r.farTh = farTh;
+    r.fineOk = (x, z) => { const i = Math.round((x - G.x0) / G.s), j = Math.round((z - G.z0) / G.s); return i >= 0 && j >= 0 && i < G.nx && j < G.nz && H[j * G.nx + i] === H[j * G.nx + i]; };
+  }
   r.groundAt = free ? th : (x, z) => { const [q, bi] = r.nearest(x, z, 6); return bi >= 0 && q < 5.5 ? r.h[bi] : th(x, z); };
   {
     const v = [], c = [], uv = [], idx = [];
@@ -553,7 +656,12 @@ export function buildCity(r) {
     }
     const rur = [];
     for (let j = 0; j < G.nz; j++) for (let i = 0; i < G.nx; i++) {
-      const x = G.x0 + i * G.s, z = G.z0 + j * G.s; v.push(x, H[j * G.nx + i], z); uv.push(x / 5, z / 5);
+      const x = G.x0 + i * G.s, z = G.z0 + j * G.s, hv = H[j * G.nx + i]; v.push(x, hv === hv ? hv : farTh(x, z) - 3, z); uv.push(x / 5, z / 5);
+      if (alp) { // helling uit de buren (rots op steile wanden)
+        const hx = H[j * G.nx + Math.min(G.nx - 1, i + 1)] - H[j * G.nx + Math.max(0, i - 1)], hz = H[Math.min(G.nz - 1, j + 1) * G.nx + i] - H[Math.max(0, j - 1) * G.nx + i];
+        const sl = hx === hx && hz === hz ? Math.hypot(hx, hz) / (2 * G.s) : .5; alpColor(tmp, x, hv === hv ? hv : 0, z, sl);
+        c.push(tmp.r, tmp.g, tmp.b); rur.push(0); continue;
+      }
       let u = 0; const ci = Math.floor(x / 20), cj = Math.floor(z / 20);
       for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (urban.has((ci + a) + ',' + (cj + b))) u++;
       tmp.copy(g1).lerp(g2, (Math.sin(x * .013) * Math.cos(z * .011) + 1) / 2).lerp(pave, Math.min(1, u / 4) * .92);
@@ -564,12 +672,31 @@ export function buildCity(r) {
       }
       c.push(tmp.r, tmp.g, tmp.b); rur.push(u ? 0 : green.has(ci + ',' + cj) ? .12 : 1);
     }
-    for (let j = 0; j < G.nz - 1; j++) for (let i = 0; i < G.nx - 1; i++) { const a = j * G.nx + i, b = a + 1, e = a + G.nx, f = e + 1; idx.push(a, e, b, b, e, f); }
+    for (let j = 0; j < G.nz - 1; j++) for (let i = 0; i < G.nx - 1; i++) {
+      const a = j * G.nx + i, b = a + 1, e = a + G.nx, f = e + 1;
+      if (FG) { const ok = k => H[k] === H[k]; if (ok(a) && ok(e) && ok(b)) idx.push(a, e, b); if (ok(b) && ok(e) && ok(f)) idx.push(b, e, f); }
+      else idx.push(a, e, b, b, e, f);
+    }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('rur', new THREE.Float32BufferAttribute(rur, 1)); g.setIndex(idx); g.computeVertexNormals();
     const m = new THREE.Mesh(g, fieldMat); m.receiveShadow = true; w.add(m);
     const far = new THREE.Mesh(new THREE.PlaneGeometry(30000, 30000).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x5f8c42 }));
-    far.position.y = aMin(G.h) - 4; w.add(far);
+    far.position.y = aMin(FG ? FG.h : G.h) - 4; w.add(far);
+    if (FG) { // panorama: grof raster rond de fijne gang, iets lager zodat het fijne net altijd bovenligt
+      const fv = [], fc = [], fi = [], fine = (x, z) => { const i = Math.round((x - G.x0) / G.s), j = Math.round((z - G.z0) / G.s); return i >= 0 && j >= 0 && i < G.nx && j < G.nz && H[j * G.nx + i] === H[j * G.nx + i]; };
+      for (let j = 0; j < FG.nz; j++) for (let i = 0; i < FG.nx; i++) {
+        const x = FG.x0 + i * FG.s, z = FG.z0 + j * FG.s, y = FG.h[j * FG.nx + i];
+        const hx = FG.h[j * FG.nx + Math.min(FG.nx - 1, i + 1)] - FG.h[j * FG.nx + Math.max(0, i - 1)], hz = FG.h[Math.min(FG.nz - 1, j + 1) * FG.nx + i] - FG.h[Math.max(0, j - 1) * FG.nx + i];
+        fv.push(x, y - 2.5, z); alpColor(tmp, x, y, z, Math.hypot(hx, hz) / (2 * FG.s)); fc.push(tmp.r, tmp.g, tmp.b);
+      }
+      for (let j = 0; j < FG.nz - 1; j++) for (let i = 0; i < FG.nx - 1; i++) {
+        const x = FG.x0 + i * FG.s, z = FG.z0 + j * FG.s;
+        if (fine(x, z) && fine(x + FG.s, z) && fine(x, z + FG.s) && fine(x + FG.s, z + FG.s) && fine(x + FG.s / 2, z + FG.s / 2)) continue;
+        const a = j * FG.nx + i, b = a + 1, e = a + FG.nx, f = e + 1; fi.push(a, e, b, b, e, f);
+      }
+      const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.Float32BufferAttribute(fv, 3)); fg.setAttribute('color', new THREE.Float32BufferAttribute(fc, 3)); fg.setIndex(fi); fg.computeVertexNormals();
+      const fm = new THREE.Mesh(fg, new THREE.MeshLambertMaterial({ vertexColors: true })); fm.receiveShadow = true; w.add(fm);
+    }
   }
   // Zijstraten
   {
@@ -597,7 +724,8 @@ export function buildCity(r) {
     // asfalt en kasseien naast elkaar (niet over elkaar: dat geeft dieptegevechten)
     const cob = (d.cob || []).filter(c => c[1] > c[0]).sort((x, y) => x[0] - y[0]);
     let at = 0; for (const [a, b] of cob) { if (a > at) w.add(ribbon(r, 3.6, .18, roadTex, 12, at, a)); w.add(ribbon(r, 3.6, .18, cobTex, 1.9, a, b)); at = b; }
-    w.add(ribbon(r, 3.6, .18, roadTex, 12, at, r.N), sidewalks(r, 3.6, 2.2, .18, i => um[i] ? 2.2 : 0));
+    w.add(ribbon(r, 3.6, .18, roadTex, 12, at, drawTo), sidewalks(r, 3.6, 2.2, .18, i => um[i] && i <= drawTo ? 2.2 : 0));
+    if (alp) w.add(roadWalls(r, th, drawTo));
   }
 
   // Gebouwen: gevels met ramen, schuine daken bij kleine panden
@@ -684,7 +812,7 @@ export function buildCity(r) {
       const ch = chunk(p[0][0], p[0][1]), roof = ch.roof;
       const real = b.r && !church ? roofPlanes(p, b.r, top) : null;
       // gevelstijl: baksteen (wit of antraciet schrijnwerk), herenhuis met lijstwerk in het centrum, sobere pleistergevel
-      const useBrick = big ? false : rnd() < .62, centre = Math.hypot(p[0][0], p[0][1]) < 450;
+      const useBrick = big || alp ? false : rnd() < .62, centre = Math.hypot(p[0][0], p[0][1]) < 450;
       const W = big ? ch.stone : useBrick ? (rnd() < .55 ? ch.brick : ch.brick2) : (centre && rnd() < .75 ? ch.plaster : ch.plaster2);
       const wc = (useBrick ? brickCols : plasterCols)[Math.floor(rnd() * 6) % (useBrick ? 6 : 5)];
       // benedenverdieping: winkelpui in het centrum, anders deur + raam
@@ -810,7 +938,7 @@ export function buildCity(r) {
     for (const side of [1, -1]) {
       const off = 3.6 + 1.6, x = p[0] + nx * off * side, z = p[1] + nz * off * side;
       if (isBuilt(x + nx * side * 2, z + nz * side * 2) || isBuilt(x, z)) continue;
-      if (berg && (r.h[i] > 1420 || rnd() < .5)) continue;
+      if (berg && (r.h[i] > 1420 || rnd() < .5) || alp || i > drawTo) continue;
       if ((k + (side > 0 ? 0 : 1)) % 2 === 0) trees.add(x + nx * side * 1.4, r.h[i], z + nz * side * 1.4, .75 + rnd() * .35);
       else if (k % 2 === 1 && um[i]) lp.add(x, r.h[i], z, Math.atan2(-nx * side, -nz * side));
     }
@@ -828,7 +956,16 @@ export function buildCity(r) {
       (l.c === 'orchard' ? bloom : trees).add(x, th(x, z), z, sc * (.85 + rnd() * .3)); k++;
     }
   }
-  for (let t = 0; t < (berg ? 120000 : 30000) && trees.meshes[0].count < (berg ? 8500 : 2600); t++) {
+  const conifers = alp ? coniferSet(Math.max(1, (d.trees || []).length / 3)) : null;
+  if (alp && d.trees) { // echte boomtoppen uit LiDAR (DSM - DTM): [x*2, z*2, hoogte]
+    // de lijst staat dichtst-bij-de-weg eerst; minder bomen op lagere kwaliteit
+    const T = d.trees, lim = Math.min(T.length, 3 * (cfg.quality === 'laag' ? 4000 : cfg.quality === 'hoog' ? 16000 : 9000)); for (let k = 0; k < lim; k += 3) { const x = T[k] / 2, z = T[k + 1] / 2; if (isBuilt(x, z) || r.nearest(x, z, 8)[0] < 6.5) continue; conifers.add(x, th(x, z), z, Math.min(4, Math.max(.45, T[k + 2] / 8.8))); }
+  }
+  // haarspeldbochten: nummerpaaltje aan de buitenkant
+  for (const [i, n, dx, dz] of (d.hairpins || [])) {
+    const p = r.pts[i], s = hairpinSign(n), x = p[0] + dx * 5.6, z = p[1] + dz * 5.6; s.position.set(x, Math.min(r.h[i], th(x, z)) + .05, z); s.rotation.y = Math.atan2(-dx, -dz); w.add(s);
+  }
+  for (let t = 0; t < (alp ? 0 : berg ? 120000 : 30000) && trees.meshes[0].count < (berg ? 8500 : 2600); t++) {
     // bergen: dichter bos dicht bij de weg, niets op de kale top
     const near = berg && rnd() < .7, i = Math.floor(rnd() * r.N), pp = r.pts[i];
     const x = near ? pp[0] + (rnd() - .5) * 260 : G.x0 + rnd() * G.nx * G.s, z = near ? pp[1] + (rnd() - .5) * 260 : G.z0 + rnd() * G.nz * G.s;
@@ -838,9 +975,9 @@ export function buildCity(r) {
     trees.add(x, y, z, berg ? .55 + rnd() * .5 : .7 + rnd() * .7);
   }
   if (berg) w.add(summitTower(d, r));
-  w.add(...trees.meshes, ...bloom.meshes, ...lp.meshes);
+  w.add(...trees.meshes, ...bloom.meshes, ...lp.meshes); if (conifers) w.add(...conifers.meshes);
   if (!free) addStreetLife(w, r, um, isBuilt);
-  scene.fog.near = berg ? 500 : 160; scene.fog.far = berg ? 7000 : 1200;
+  scene.fog.near = alp ? 900 : berg ? 500 : 160; scene.fog.far = alp ? 16000 : berg ? 7000 : 1200;
 }
 
 /* ---------- renner ---------- */

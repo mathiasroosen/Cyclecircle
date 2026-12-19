@@ -1,5 +1,5 @@
 // Echte luchtfoto's over het eigen 3D-reliëf leggen.
-// Vlaanderen: Digitaal Vlaanderen orthofoto zomer 2024 (40 cm). Frankrijk: IGN BD ORTHO.
+// Vlaanderen: Digitaal Vlaanderen orthofoto zomer 2024 (40 cm). Frankrijk: IGN BD ORTHO. Zuid-Tirol: orthofoto 2023 (20 cm).
 // Een grove laag dekt de hele wereld, een scherpe laag laadt rond de renner.
 import * as THREE from 'three';
 import { world } from './world.js';
@@ -7,6 +7,7 @@ import { log } from './state.js';
 
 const SRC = {
   vl: { url: (z, x, y) => `https://geo.api.vlaanderen.be/OMZ/wmts/1.0.0/omzrgb24vl/default/GoogleMapsVL/${z}/${y}/${x}.png`, near: 18, credit: 'Luchtfoto © Digitaal Vlaanderen (2024)' },
+  bz: { url: (z, x, y) => `https://geoservices.buergernetz.bz.it/mapproxy/service?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=p_bz-Orthoimagery:Aerial-2023-RGB&STYLE=default&TILEMATRIXSET=EPSG_3857&TILEMATRIX=${z}&TILEROW=${y}&TILECOL=${x}&FORMAT=image/png`, near: 18, credit: 'Luchtfoto © Provincie Bozen-Südtirol 2023 (CC BY 4.0)' },
   ign: { url: (z, x, y) => `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX=${z}&TILEROW=${y}&TILECOL=${x}`, near: 17, credit: 'Orthophoto © IGN' },
 };
 const KZ = 110574;
@@ -50,6 +51,8 @@ export function startOrtho(r, d, onFail) {
       res();
     });
   });
+  // bergwerelden met een fijne gang en een grof panorama: lagen die het reliëf volgen
+  if (r.farTh && r.fineOk) { alpLayers(s, r, d, toLocal, toLL, o); s.credit = src.credit; pump(s); return s; }
   // grove laag over het hele raster
   const G = d.grid, [lw, ln] = toLL(G.x0, G.z0), [le, ls] = toLL(G.x0 + G.nx * G.s, G.z0 + G.nz * G.s);
   let zc = 16; while (zc > 12 && (Math.floor(lon2t(le, zc)) - Math.floor(lon2t(lw, zc)) + 1) * (Math.floor(lat2t(ls, zc)) - Math.floor(lat2t(ln, zc)) + 1) > 140) zc--;
@@ -60,6 +63,60 @@ export function startOrtho(r, d, onFail) {
   s.zc = zc; s.credit = src.credit;
   pump(s);
   return s;
+}
+
+// Patch op een eigen hoogtefunctie, met alleen de cellen waar keep() waar is
+function gridPatch(z, tx, ty, seg, hAt, keep, toLocal, order) {
+  const v = [], uv = [], idx = [], xs = [];
+  for (let j = 0; j <= seg; j++) for (let i = 0; i <= seg; i++) {
+    const [x, zz] = toLocal(t2lon(tx + i / seg, z), t2lat(ty + j / seg, z)); v.push(x, hAt(x, zz), zz); uv.push(i / seg, 1 - j / seg); xs.push(x, zz);
+  }
+  for (let j = 0; j < seg; j++) for (let i = 0; i < seg; i++) {
+    const a = j * (seg + 1) + i, b = a + 1, c = a + seg + 1, e = c + 1;
+    if (keep(xs[2 * a], xs[2 * a + 1], xs[2 * e], xs[2 * e + 1])) idx.push(a, c, b, b, c, e);
+  }
+  if (!idx.length) return null;
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0xf2f2f2, polygonOffset: true, polygonOffsetFactor: -1 - order, polygonOffsetUnits: -1 - order }));
+  m.receiveShadow = true; m.visible = false; m.renderOrder = order; return m;
+}
+// Bergen: grof panorama (z13) op het grove raster buiten de gang, scherpere laag (z15) op het fijne raster in de gang
+function alpLayers(s, r, d, toLocal, toLL, o) {
+  const G = d.grid, F = d.far, cosl = Math.cos(o[0] * Math.PI / 180);
+  const road = (x, z, y) => { const [q, bi] = r.nearest(x, z, 9); return bi >= 0 && q < 9 ? Math.min(y, r.h[bi] - .22) : y; };
+  const allFine = (x0, z0, x1, z1) => r.fineOk(x0, z0) && r.fineOk(x1, z1) && r.fineOk(x0, z1) && r.fineOk(x1, z0) && r.fineOk((x0 + x1) / 2, (z0 + z1) / 2);
+  const layer = (z, x0, z0, x1, z1, step, hAt, keep, order) => {
+    const [lw, ln] = toLL(x0, z0), [le, ls] = toLL(x1, z1), seg = Math.max(4, Math.ceil(40075e3 * cosl / 2 ** z / step)), list = [];
+    for (let ty = Math.floor(lat2t(ln, z)); ty <= Math.floor(lat2t(ls, z)); ty++) for (let tx = Math.floor(lon2t(lw, z)); tx <= Math.floor(lon2t(le, z)); tx++) {
+      const m = gridPatch(z, tx, ty, seg, hAt, keep, toLocal, order); if (m) { s.group.add(m); list.push([z, tx, ty, m]); }
+    }
+    return list;
+  };
+  const far = layer(13, F.x0, F.z0, F.x0 + (F.nx - 1) * F.s, F.z0 + (F.nz - 1) * F.s, F.s, (x, z) => r.farTh(x, z) - 2.2, (x0, z0, x1, z1) => !allFine(x0, z0, x1, z1), 1);
+  // scherpere laag precies op de hoekpunten van het fijne terreinnet (dan steekt het terrein nergens door de foto)
+  const mid = [], Z = 15, cells = new Map();
+  for (let j = 0; j < G.nz - 1; j++) for (let i = 0; i < G.nx - 1; i++) {
+    const x = G.x0 + (i + .5) * G.s, z = G.z0 + (j + .5) * G.s;
+    if (!r.fineOk(x - G.s / 2, z - G.s / 2) || !r.fineOk(x + G.s / 2, z - G.s / 2) || !r.fineOk(x - G.s / 2, z + G.s / 2) || !r.fineOk(x + G.s / 2, z + G.s / 2)) continue;
+    const [lon, lat] = toLL(x, z), k = Math.floor(lon2t(lon, Z)) + ',' + Math.floor(lat2t(lat, Z));
+    (cells.get(k) || cells.set(k, []).get(k)).push(j * G.nx + i);
+  }
+  for (const [k, list] of cells) {
+    const [tx, ty] = k.split(',').map(Number), v = [], uv = [], idx = [], vid = new Map();
+    const vert = n => {
+      if (vid.has(n)) return vid.get(n);
+      const i = n % G.nx, j = (n - i) / G.nx, x = G.x0 + i * G.s, z = G.z0 + j * G.s, [lon, lat] = toLL(x, z);
+      v.push(x, road(x, z, r.th(x, z) + .3), z); uv.push(lon2t(lon, Z) - tx, 1 - (lat2t(lat, Z) - ty)); vid.set(n, v.length / 3 - 1); return v.length / 3 - 1;
+    };
+    for (const n of list) { const a = vert(n), b = vert(n + 1), c = vert(n + G.nx), e = vert(n + G.nx + 1); idx.push(a, c, b, b, c, e); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0xf2f2f2, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    m.receiveShadow = true; m.visible = false; m.renderOrder = 1; s.group.add(m); mid.push([Z, tx, ty, m]);
+  }
+  // eerst wat dicht bij de start ligt
+  const p0 = r.pts[0], dd = e => { const p = e[3].geometry.boundingSphere || (e[3].geometry.computeBoundingSphere(), e[3].geometry.boundingSphere); return Math.hypot(p.center.x - p0[0], p.center.z - p0[1]); };
+  s.queue.push(...mid.sort((a, b) => dd(a) - dd(b)), ...far);
+  s.zc = 15; s.nearLift = .5;
 }
 
 function pump(s) {
@@ -76,7 +133,7 @@ export function updateOrtho(pos, now) {
   for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
     const tx = Math.floor(cx) + dx, ty = Math.floor(cy) + dy; if (Math.hypot(tx + .5 - cx, ty + .5 - cy) > R + .3) continue;
     const k = tx + ',' + ty; want.add(k);
-    if (!s.near.has(k)) { const m = s.patch(z, tx, ty, Math.max(10, Math.ceil(40075e3 * Math.cos(lat * Math.PI / 180) / 2 ** z / Math.min(14, d.grid.s / 2))), .06, 2); s.group.add(m); s.near.set(k, m); s.queue.unshift([z, tx, ty, m]); }
+    if (!s.near.has(k)) { const m = s.patch(z, tx, ty, Math.max(10, Math.ceil(40075e3 * Math.cos(lat * Math.PI / 180) / 2 ** z / Math.min(14, d.grid.s / 2))), s.nearLift || .06, 2); s.group.add(m); s.near.set(k, m); s.queue.unshift([z, tx, ty, m]); }
   }
   // tegels die ver weg liggen weer vrijgeven
   if (s.near.size > want.size + 40) for (const [k, m] of s.near) if (!want.has(k)) { s.group.remove(m); m.geometry.dispose(); if (m.material.map) m.material.map.dispose(); m.material.dispose(); s.near.delete(k); if (s.near.size <= want.size + 20) break; }
@@ -90,4 +147,5 @@ export function stopOrtho() {
   if (S.group.parent) S.group.parent.remove(S.group);
   S = null;
 }
+export const orthoName = o => (SRC[o || 'vl'] || {}).credit || '';
 export const orthoCredit = () => (S && S.ok ? ' · ' + S.credit : '');
