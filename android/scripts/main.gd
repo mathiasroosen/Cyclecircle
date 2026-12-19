@@ -23,6 +23,12 @@ var title_lbl: Label
 var sub_lbl: Label
 var load_title: Label
 var laps := 0
+## Gangmakers zoals in de web-app: [naam, W/kg, truikleur]
+const BOTS := [["Kanarie", 2.2, Color(1.0, 0.83, 0.0)], ["Haspengouwer", 2.8, Color(0.84, 0.15, 0.24)], ["Borgloonse Bergkoning", 3.5, Color(0.11, 0.11, 0.11)]]
+var bots_on := true
+var bots: Array = []
+var drafting := false
+var _t := 0.0
 var wo := CCWorkout.new()
 var wo_id := ""
 var ftp := 200.0
@@ -124,6 +130,7 @@ func _load_settings() -> void:
 		quality = cf.get_value("gfx", "quality", 1)
 		world_id = cf.get_value("ride", "world", "stelvio")
 		ftp = cf.get_value("rider", "ftp", 200.0)
+		bots_on = cf.get_value("ride", "bots", true)
 	if not _has_world(world_id):
 		world_id = "stelvio"
 
@@ -134,6 +141,7 @@ func _save_settings() -> void:
 	cf.set_value("gfx", "quality", quality)
 	cf.set_value("ride", "world", world_id)
 	cf.set_value("rider", "ftp", ftp)
+	cf.set_value("ride", "bots", bots_on)
 	cf.save("user://settings.cfg")
 
 # ---------------- UI ----------------
@@ -291,6 +299,12 @@ func _build_ui() -> void:
 	ftp_spin.value = ftp
 	ftp_spin.value_changed.connect(func(x): ftp = x; _save_settings())
 	row2.add_child(ftp_spin)
+	var bc := CheckButton.new()
+	bc.text = "Gangmakers"
+	bc.add_theme_font_size_override("font_size", 20)
+	bc.button_pressed = bots_on
+	bc.toggled.connect(func(on): bots_on = on; _save_settings())
+	row2.add_child(bc)
 	var row3 := HBoxContainer.new()
 	row3.add_theme_constant_override("separation", 10)
 	v.add_child(row3)
@@ -543,6 +557,23 @@ func _start_ride() -> void:
 	rider = RiderScript.new()
 	world.add_child(rider)
 	rider.build()
+	bots.clear()
+	if bots_on:
+		for i in BOTS.size():
+			var b: Array = BOTS[i]
+			var r: CCRider = RiderScript.new()
+			world.add_child(r)
+			r.build(b[2])
+			var tag := Label3D.new()
+			tag.text = "%s · %s W/kg" % [b[0], str(b[1]).replace(".", ",")]
+			tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			tag.font_size = 40
+			tag.pixel_size = 0.006
+			tag.outline_size = 10
+			tag.no_depth_test = true
+			tag.position = Vector3(0, 2.3, 0)
+			r.add_child(tag)
+			bots.append({"r": r, "tag": tag, "wkg": b[1], "dist": 0.0, "speed": 0.0, "ph": randf() * 100.0})
 	cam = Camera3D.new()
 	cam.fov = 68.0
 	cam.near = 0.15
@@ -554,6 +585,9 @@ func _start_ride() -> void:
 	vp.scaling_3d_scale = [0.7, 0.9, 1.0][quality]
 	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][quality]
 	dist = maxf(0.0, shot_at)
+	for i in bots.size():
+		bots[i]["dist"] = dist + 25.0 + i * 30.0
+		bots[i]["speed"] = 0.0
 	speed = 0.0
 	elapsed = 0.0
 	energy = 0.0
@@ -646,15 +680,25 @@ func _fmt_time(t: float) -> String:
 
 func _physics(dt: float) -> void:
 	var P := ble.power
-	var g := world.grade_at(dist)
-	var th := atan(g)
-	var m := weight + bike_kg
-	var v := maxf(speed, 0.6)
-	var F := P / v - 0.5 * 1.2 * 0.32 * speed * speed - m * 9.81 * (0.0045 * cos(th) + sin(th))
-	speed = maxf(0.0, speed + F / (m + 1.5) * dt)
-	if P < 1.0 and speed < 0.3:
-		speed = 0.0
+	_t += dt
+	drafting = false
+	for b in bots:
+		var gap: float = b["dist"] - dist
+		if gap > 0.8 and gap < 7.0:
+			drafting = true
+	speed = _step(P, speed, dist, weight + bike_kg, 0.22 if drafting else 0.32, dt)
 	dist += speed * dt
+	for b in bots:
+		var bp: float = b["wkg"] * 72.0 * (1.0 + sin((_t + b["ph"]) * 0.2) * 0.06)
+		b["speed"] = _step(bp, b["speed"], b["dist"], 82.0, 0.32, dt)
+		b["dist"] += b["speed"] * dt
+		if world.loop:
+			if b["dist"] - dist > world.length / 2.0:
+				b["dist"] -= world.length
+			if dist - b["dist"] > world.length / 2.0:
+				b["dist"] += world.length
+		else:
+			b["dist"] = minf(b["dist"], world.length - 2.0)
 	energy += P * dt
 	max_p = maxf(max_p, P)
 	wo.tick(dt, P, P > 5.0)
@@ -670,6 +714,31 @@ func _physics(dt: float) -> void:
 		dist = world.length - 1.0
 		(finish_panel.find_child("Info", true, false) as Label).text = _summary()
 		finish_panel.visible = true
+
+func _step(P: float, sp: float, d: float, m: float, cda: float, dt: float) -> float:
+	var th := atan(world.grade_at(d))
+	var v := maxf(sp, 0.6)
+	var F := P / v - 0.5 * 1.2 * cda * sp * sp - m * 9.81 * (0.0045 * cos(th) + sin(th))
+	sp = maxf(0.0, sp + F / (m + 1.5) * dt)
+	if P < 1.0 and sp < 0.3:
+		sp = 0.0
+	return sp
+
+func _place_bots(dt: float) -> void:
+	for b in bots:
+		var r: CCRider = b["r"]
+		var d: float = b["dist"]
+		var a: Vector3 = world.pos_at(d - 4.0)
+		var c: Vector3 = world.pos_at(d + 4.0)
+		var f := Vector3(c.x - a.x, 0, c.z - a.z).normalized()
+		if f.length() < 0.5:
+			continue
+		var right := f.cross(Vector3.UP).normalized()
+		var p: Vector3 = world.pos_at(d) + right * 0.7
+		var fwd := (f + Vector3(0, world.grade_at(d), 0)).normalized()
+		r.global_transform = Transform3D(Basis.looking_at(fwd, Vector3.UP), p)
+		r.animate(dt, (82.0 + b["wkg"] * 3.0) if b["speed"] > 0.3 else 0.0, b["speed"])
+		(b["tag"] as Label3D).visible = p.distance_to(cam.global_position) > 9.0
 
 func _dir_at(d: float) -> Vector3:
 	var a: Vector3 = world.pos_at(d - 4.0)
@@ -746,6 +815,7 @@ func _process(dt: float) -> void:
 	if not paused and not finished:
 		_physics(dt)
 	_update_rider(dt if not paused else 0.0001)
+	_place_bots(dt if not paused else 0.0)
 	_stream_t -= dt
 	if _stream_t <= 0.0:
 		_stream_t = 0.5
@@ -825,11 +895,11 @@ func _update_hud() -> void:
 	var p: Vector3 = world.pos_at(dist)
 	if world.loop:
 		lbl["togo"].text = "Ronde %d  ·  nog %.1f km" % [laps + 1, (world.length - fposmod(dist, world.length)) / 1000.0]
-		lbl["alt"].text = "Hoogte %d m" % int(p.y)
+		lbl["alt"].text = "Hoogte %d m" % int(p.y) + ("  ·  in de zog" if drafting else "")
 	else:
 		var top: Vector3 = world.pos_at(world.length)
 		lbl["togo"].text = ("Nog %.1f km tot de top" if world.alpine else "Nog %.1f km") % ((world.length - dist) / 1000.0)
-		lbl["alt"].text = "Hoogte %d m  ·  nog %d hm" % [int(p.y), int(maxf(0.0, top.y - p.y))]
+		lbl["alt"].text = "Hoogte %d m  ·  nog %d hm" % [int(p.y), int(maxf(0.0, top.y - p.y))] + ("  ·  in de zog" if drafting else "")
 	lbl["street"].text = _place_name()
 	profile.pos = fposmod(dist, world.length) if world.loop else dist
 	profile.queue_redraw()
