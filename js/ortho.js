@@ -11,6 +11,20 @@ const SRC = {
   ign: { url: (z, x, y) => `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX=${z}&TILEROW=${y}&TILECOL=${x}`, near: 17, credit: 'Orthophoto © IGN' },
 };
 const KZ = 110574;
+// Bergen: fijne korrel over de luchtfoto (steen, gras) zodat hij dichtbij niet wazig oogt; kleiner dan een pixel van de foto
+const grain = sh => {
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWq;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvWq = (modelMatrix * vec4(position, 1.)).xyz;');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+    varying vec3 vWq;
+    float gh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float gn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(gh(i), gh(i + vec2(1, 0)), f.x), mix(gh(i + vec2(0, 1)), gh(i + vec2(1, 1)), f.x), f.y); }`)
+    .replace('#include <map_fragment>', `#include <map_fragment>
+    { float d = length(vWq - cameraPosition), k = 1. - smoothstep(30., 220., d);
+      float n = gn(vWq.xz * 2.3) * .5 + gn(vWq.xz * 7.1) * .3 + gn(vWq.xz * .6) * .2;
+      vec3 nn = normalize(cross(dFdx(vWq), dFdy(vWq))); float steep = 1. - abs(nn.y);
+      diffuseColor.rgb *= mix(1., .6 + .8 * n, k * (.6 + .4 * steep)); }`);
+};
+const orthoMat = (o, alp) => { const m = new THREE.MeshLambertMaterial(o); if (alp) { m.onBeforeCompile = grain; m.customProgramCacheKey = () => 'grain'; } return m; };
 let S = null; // actieve sessie
 
 const lon2t = (lon, z) => (lon + 180) / 360 * 2 ** z;
@@ -37,7 +51,7 @@ export function startOrtho(r, d, onFail) {
     }
     for (let j = 0; j < seg; j++) for (let i = 0; i < seg; i++) { const a = j * (seg + 1) + i, b = a + 1, c = a + seg + 1, e = c + 1; idx.push(a, c, b, b, c, e); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
-    const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0xf2f2f2, polygonOffset: order > 1, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+    const m = new THREE.Mesh(g, orthoMat({ color: 0xf2f2f2, polygonOffset: order > 1, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, !!s.nearLift));
     m.receiveShadow = true; m.visible = false; m.renderOrder = order; return m;
   };
   s.load = (z, tx, ty, m) => new Promise(res => {
@@ -77,7 +91,7 @@ function gridPatch(z, tx, ty, seg, hAt, keep, toLocal, order) {
   }
   if (!idx.length) return null;
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
-  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0xf2f2f2, polygonOffset: true, polygonOffsetFactor: -1 - order, polygonOffsetUnits: -1 - order }));
+  const m = new THREE.Mesh(g, orthoMat({ color: 0xf2f2f2, polygonOffset: true, polygonOffsetFactor: -1 - order, polygonOffsetUnits: -1 - order }, false));
   m.receiveShadow = true; m.visible = false; m.renderOrder = order; return m;
 }
 // Bergen: grof panorama (z13) op het grove raster buiten de gang, scherpere laag (z15) op het fijne raster in de gang
@@ -110,7 +124,7 @@ function alpLayers(s, r, d, toLocal, toLL, o) {
     };
     for (const n of list) { const a = vert(n), b = vert(n + 1), c = vert(n + G.nx), e = vert(n + G.nx + 1); idx.push(a, c, b, b, c, e); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
-    const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0xf2f2f2, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    const m = new THREE.Mesh(g, orthoMat({ color: 0xf2f2f2, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }, true));
     m.receiveShadow = true; m.visible = false; m.renderOrder = 1; s.group.add(m); mid.push([Z, tx, ty, m]);
   }
   // eerst wat dicht bij de start ligt
