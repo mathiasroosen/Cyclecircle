@@ -1,0 +1,11 @@
+.godot/
+build/
+android/
+addons/cyclecircle_ble/bin/*.aar
+plugin/build/
+plugin/.gradle/
+export.log
+*.tmp
+# werelden behalve de Stelvio worden in GitHub Actions omgezet (tools/android_prep.py)
+data/*
+!data/stelvio/

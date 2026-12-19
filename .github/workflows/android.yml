@@ -1,0 +1,147 @@
+name: Android-app bouwen
+
+on:
+  push:
+    paths:
+      - 'android/**'
+      - 'tools/android_*.py'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT: "4.8-stable"
+  GODOT_DIR: "4.8.stable"
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Wereld-data uit de cache
+        id: wcache
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/data/sinttruiden
+            android/data/haspengouw
+            android/data/tongeren
+            android/data/muur
+            android/data/ronde
+            android/data/ventoux
+            android/data/huy
+            android/data/redoute
+            android/data/cauberg
+          key: worlds-${{ hashFiles('sinttruiden.json', 'haspengouw.json', 'tongeren.json', 'muur.json', 'ronde.json', 'ventoux.json', 'huy.json', 'redoute.json', 'cauberg.json', 'tools/android_prep.py', 'tools/android_bld.py') }}
+
+      - name: Luchtfototegels uit de cache
+        if: steps.wcache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: /tmp/tiles
+          key: tiles-${{ github.run_id }}
+          restore-keys: tiles-
+
+      - name: Werelden omzetten (Sint-Truiden, Haspengouw, klassiekers, Ventoux)
+        if: steps.wcache.outputs.cache-hit != 'true'
+        run: |
+          pip install -q numpy scipy pillow mapbox-earcut
+          printf "%s\n" sinttruiden haspengouw tongeren muur ronde ventoux huy redoute cauberg | \
+            xargs -P 5 -I{} sh -c 'python3 tools/android_prep.py {}.json android/data/{} > /tmp/prep_{}.log 2>&1 || { cat /tmp/prep_{}.log; exit 1; }'
+          tail -n 2 /tmp/prep_*.log
+          du -sh android/data/*
+
+      - name: Bluetooth-plugin bouwen (AAR)
+        working-directory: android/plugin
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          mkdir -p ../addons/cyclecircle_ble/bin
+          cp build/outputs/aar/*-release.aar ../addons/cyclecircle_ble/bin/cyclecircle-ble.aar
+          ls -la ../addons/cyclecircle_ble/bin
+
+      - name: Godot en exportsjablonen ophalen
+        run: |
+          cd $RUNNER_TEMP
+          curl -sSL -o godot.zip https://github.com/godotengine/godot/releases/download/$GODOT/Godot_v${GODOT}_linux.x86_64.zip
+          unzip -q godot.zip && mv Godot_v${GODOT}_linux.x86_64 godot && chmod +x godot
+          curl -sSL -o tpl.tpz https://github.com/godotengine/godot/releases/download/$GODOT/Godot_v${GODOT}_export_templates.tpz
+          unzip -q tpl.tpz
+          mkdir -p ~/.local/share/godot/export_templates/$GODOT_DIR
+          mv templates/* ~/.local/share/godot/export_templates/$GODOT_DIR/
+          ls ~/.local/share/godot/export_templates/$GODOT_DIR
+
+      - name: Android-bouwsjabloon en instellingen
+        run: |
+          cd android
+          mkdir -p android/build
+          unzip -q -o ~/.local/share/godot/export_templates/$GODOT_DIR/android_source.zip -d android/build
+          echo -n "$GODOT_DIR" > android/.build_version
+          touch android/build/.gdignore
+          sed -i "s/^version\/code=.*/version\/code=${{ github.run_number }}/" export_presets.cfg
+          sed -i "s/^version\/name=.*/version\/name=\"0.1.${{ github.run_number }}\"/" export_presets.cfg
+          mkdir -p ~/.config/godot
+          cat > ~/.config/godot/editor_settings-${GODOT_DIR%.stable}.tres <<SETTINGS
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/debug_keystore = "$PWD/keystore/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          SETTINGS
+          sed -i 's/^          //' ~/.config/godot/editor_settings-*.tres
+          cat ~/.config/godot/editor_settings-*.tres
+
+      - name: Importeren
+        working-directory: android
+        run: timeout 1200 $RUNNER_TEMP/godot --headless --path . --import || true
+
+      - name: APK exporteren
+        working-directory: android
+        env:
+          GODOT_ANDROID_KEYSTORE_RELEASE_PATH: ${{ github.workspace }}/android/keystore/debug.keystore
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: android
+        run: |
+          mkdir -p build
+          $RUNNER_TEMP/godot --headless --path . --export-release "Android" build/cyclecircle.apk 2>&1 | tee export.log
+          test -f build/cyclecircle.apk
+          ls -la build
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cyclecircle-apk
+          path: |
+            android/build/cyclecircle.apk
+            android/export.log
+          if-no-files-found: warn
+
+      - name: Publiceren als 'android-latest'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete android-latest -y --cleanup-tag || true
+          gh release create android-latest android/build/cyclecircle.apk \
+            --title "Cyclecircle Android (laatste test-APK)" \
+            --notes "Automatisch gebouwd uit ${GITHUB_SHA::7} op ${GITHUB_REF_NAME}. Installeren: download cyclecircle.apk op de tablet en open het bestand." \
+            --prerelease --target "$GITHUB_SHA"
