@@ -138,6 +138,7 @@ def road(W, cityf, i0, i1):
     pts = np.vstack([np.stack([(seg[:, :2] + nrm * off)[:, 0], -(seg[:, :2] + nrm * off)[:, 1], seg[:, 2] + .02], 1)
                      for off in np.arange(-4.5, 4.51, .3)])  # oost, noord, hoogte
     col = (R.T @ (pts - t).T).T / s
+    os.makedirs(f'{W}/undtxt', exist_ok=True)
     subprocess.run(['colmap', 'model_converter', '--input_path', f'{W}/und/sparse/0', '--output_path', f'{W}/undtxt', '--output_type', 'TXT'], check=True)
     lines = [l for l in open(f'{W}/undtxt/points3D.txt').read().split('\n') if l and not l.startswith('#')]
     mx = max(int(l.split()[0]) for l in lines)
@@ -147,7 +148,7 @@ def road(W, cityf, i0, i1):
     print(len(col), 'wegpunten')
 
 
-def fit(W, cityf, i0, i1, sidecar):
+def fit(W, cityf, i0, i1, sidecar, rigid='1'):
     """Legt de scan op de rijstrook van de app: ICP van de camerabaan (in app-assen) naar de weg + 1,6 m rechts + 1,35 m hoog.
     Schrijft 'fix' (s, R, t) in het .spz.json-bijbestand; js/splats.js past dat toe."""
     sim = json.load(open(f'{W}/sim.json'))
@@ -183,6 +184,9 @@ def fit(W, cityf, i0, i1, sidecar):
         e = np.linalg.norm(X - T, axis=1)
         w = e < np.percentile(e, 85)
         s, R, t = umeyama(C[w], T[w])
+        if rigid == '1':  # schaal van de GPS-uitlijning houden: anders krimpt de scan in bochten en lijken fietsers te groot
+            s, mc, mt = 1.0, C[w].mean(0), T[w].mean(0)
+            t = mt - R @ mc
     print(f'mediane afwijking {np.median(e):.2f} m, schaal {s:.3f}')
     j2 = json.load(open(sidecar))
     j2['fix'] = {'s': s, 'R': R.tolist(), 't': t.tolist()}

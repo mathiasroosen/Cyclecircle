@@ -139,7 +139,7 @@ async function setWorld(id) {
   stopRace();
   cfg.route = id; store.set('route', id); renderWorlds();
   if (googleMod) googleMod.stopGoogle(scene);
-  stopOrtho(); stopMly(); stopSplats();
+  stopOrtho(); stopMly(); stopSplats(); scanLane = 0;
   sun.castShadow = renderer.shadowMap.enabled;
   try {
     const wd = WORLDS.find(w => w.id === id);
@@ -184,7 +184,7 @@ async function setWorld(id) {
       if (wd.splats && SPLATS[wd.splats]) {
         const sp = SPLATS[wd.splats];
         route.start = route.s[sp.startIdx] + (sp.startOff || 0); // meteen in het mooiste stuk van de scan
-        camMode = 'eerste'; // een scan klopt het best vanop ooghoogte, waar de foto's genomen zijn (niet bewaard)
+        camMode = 'eerste'; scanLane = sp.lane || 0; // een scan klopt het best vanop ooghoogte, waar de foto's genomen zijn (niet bewaard)
         startSplats(scene, renderer, sp.list, { onFail: m => toast(m, 7000), onTop: [rider, ghost, ...bots.map(b => b.mesh)], onLoad: st => toast('Fotoscan geladen: ' + fmt(st.splats / 1e6, 2) + ' miljoen splats', 4000) });
         $('credit').textContent += ' · Fotoscan: ' + sp.credit;
       }
@@ -511,6 +511,7 @@ $('hGo').onclick = () => {
 
 /* ---------- camera ---------- */
 const CAMS = { achter: { n: 'Achter de renner', v: [5.2, 2.4, 14, 1.1] }, dicht: { n: 'Dichtbij', v: [3, 1.5, 10, 1.1] }, eerste: { n: 'Eerste persoon', v: [0, 0, 0, 0] }, drone: { n: 'Drone', v: [16, 11, 6, 0] }, tv: { n: 'Tv-beeld', v: [0, 0, 0, 0] } };
+let scanLane = 0; // zijwaartse verschuiving van de eerstepersoonscamera in een fotoscan (m naar rechts)
 let camMode = CAMS[store.get('cam', 'achter')] ? store.get('cam', 'achter') : 'achter', camNameT = 0;
 function nextCam() {
   const k = Object.keys(CAMS); camMode = k[(k.indexOf(camMode) + 1) % k.length]; store.set('cam', camMode);
@@ -592,7 +593,9 @@ function frame(now) {
   let dy = yaw - camYaw; while (dy > Math.PI) dy -= 6.283; while (dy < -Math.PI) dy += 6.283; camYaw += dy * Math.min(1, dt * 2.2);
   const V = CAMS[camMode].v, gy = y - a.y; rider.visible = camMode !== 'eerste';
   if (camMode === 'eerste') {
-    const ahead = at(route, dist + 12); cam.position.set(a.x + Math.sin(yaw) * .25, y + 1.55, a.z + Math.cos(yaw) * .25); cam.lookAt(ahead.x, ahead.y + gy + 1.35, ahead.z);
+    // in een fotoscan: op de plek van de dashcam (rechterrijstrook, iets lager), dan is het beeld het scherpst
+    const ahead = at(route, dist + 12), lx = -Math.cos(yaw) * scanLane, lz = Math.sin(yaw) * scanLane, eh = scanLane ? 1.4 : 1.55;
+    cam.position.set(a.x + Math.sin(yaw) * .25 + lx, y + eh, a.z + Math.cos(yaw) * .25 + lz); cam.lookAt(ahead.x + lx, ahead.y + gy + eh - .2, ahead.z + lz);
   } else if (camMode === 'tv') {
     const ang = camYaw + Math.PI / 2 + Math.sin(t * .05) * .9, R = 7.5;
     cam.position.set(a.x + Math.sin(ang) * R, y + 1.8, a.z + Math.cos(ang) * R); cam.lookAt(a.x, y + 1, a.z);
