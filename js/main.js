@@ -183,7 +183,7 @@ async function setWorld(id) {
       $('credit').textContent = wd.google ? 'Google' : d.credit + (cfg.photo && d.ortho !== 'none' ? ' · ' + orthoName(d.ortho) : '') + ((cfg.facades || cfg.mobj) && cfg.mly ? ' · Mapillary (CC BY-SA)' : '');
       if (wd.splats && SPLATS[wd.splats]) {
         const sp = SPLATS[wd.splats];
-        route.start = route.s[sp.startIdx]; // meteen aan het begin van de scan
+        route.start = route.s[sp.startIdx] + (sp.startOff || 0); // meteen in het mooiste stuk van de scan
         camMode = 'eerste'; // een scan klopt het best vanop ooghoogte, waar de foto's genomen zijn (niet bewaard)
         startSplats(scene, renderer, sp.list, { onFail: m => toast(m, 7000), onTop: [rider, ghost, ...bots.map(b => b.mesh)], onLoad: st => toast('Fotoscan geladen: ' + fmt(st.splats / 1e6, 2) + ' miljoen splats', 4000) });
         $('credit').textContent += ' · Fotoscan: ' + sp.credit;

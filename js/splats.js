@@ -38,7 +38,16 @@ export async function startSplats(scene, renderer, list, { onFail, onLoad, onTop
       },
     });
     // middelpunt staat in het bijbestand (.spz.json) dat tools/splat2spz.py schrijft
-    fetch(s.url + '.json').then(r => r.json()).then(j => { m.position.fromArray(j.translate); s.n = j.splats; }).catch(() => onFail && onFail('Fotoscan: middelpunt ontbreekt'));
+    fetch(s.url + '.json').then(r => r.json()).then(j => {
+      // fix: gelijkvormigheid (s, R, t) die de scan op de weg van de app legt (camerabaan -> rijstrook, tools/splat_prep.py fit)
+      const c = new THREE.Vector3().fromArray(j.translate);
+      if (j.fix) {
+        const R = j.fix.R, M = new THREE.Matrix4().set(R[0][0], R[0][1], R[0][2], 0, R[1][0], R[1][1], R[1][2], 0, R[2][0], R[2][1], R[2][2], 0, 0, 0, 0, 1);
+        m.quaternion.setFromRotationMatrix(M); m.scale.setScalar(j.fix.s);
+        c.applyMatrix4(M).multiplyScalar(j.fix.s).add(new THREE.Vector3().fromArray(j.fix.t));
+      }
+      m.position.copy(c); s.n = j.splats;
+    }).catch(() => onFail && onFail('Fotoscan: middelpunt ontbreekt'));
     me.group.add(m); me.meshes.push(m);
   }
   return me;

@@ -15,6 +15,7 @@ Stappen (werkmap W, wereld stelvio.json, punten idx0..idx1 van de route):
   python splat_prep.py road   W stelvio.json idx0 idx1           # wegdek als startpunten (fotos geven er te weinig)
   opensplat W/und -n 4000 -d 2 --loss-thresh 0.03 --sh-degree 1 -o splat.ply   (CPU)  of tools/splat_gpu.ipynb (GPU)
   python splat2spz.py splat.ply W/sim.json stelvio.json idx0 idx1 ../assets/splats/naam.spz 70
+  python splat_prep.py fit    W stelvio.json idx0 idx1 ../assets/splats/naam.spz.json   # scan op de rijstrook leggen
 
 Mapillary-token: dezelfde als in js/state.js. Hosts: graph.mapillary.com en scontent-*.fbcdn.net.
 """
@@ -146,5 +147,47 @@ def road(W, cityf, i0, i1):
     print(len(col), 'wegpunten')
 
 
+def fit(W, cityf, i0, i1, sidecar):
+    """Legt de scan op de rijstrook van de app: ICP van de camerabaan (in app-assen) naar de weg + 1,6 m rechts + 1,35 m hoog.
+    Schrijft 'fix' (s, R, t) in het .spz.json-bijbestand; js/splats.js past dat toe."""
+    sim = json.load(open(f'{W}/sim.json'))
+    s0, R0, t0 = sim['s'], np.array(sim['R']), np.array(sim['t'])
+    P = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], float)
+    L = [l for l in open(f'{W}/txt/images.txt') if not l.startswith('#')]
+    cams = []
+    for i in range(0, len(L), 2):
+        p = L[i].split()
+        if len(p) >= 10:
+            R = qrot(list(map(float, p[1:5])))
+            cams.append((p[9], P @ (s0 * R0 @ (-R.T @ np.array(list(map(float, p[5:8]))))) + P @ t0))
+    meta = {x['id']: x['captured_at'] for x in json.load(open(f'{W}/meta.json'))}
+    cams.sort(key=lambda c: meta[c[0].split('/')[1][:-4]])
+    C = np.array([c[1] for c in cams])
+    pt = np.array(json.load(open(cityf))['pts'][int(i0):int(i1)], float)
+    road = np.stack([pt[:, 0], pt[:, 2], pt[:, 1]], 1)
+    seg, tan = [], []
+    for a, b in zip(road[:-1], road[1:]):
+        n = max(1, int(np.linalg.norm(b - a) / .25))
+        seg += [a + (b - a) * k / n for k in range(n)]
+        tan += [(b - a) / np.linalg.norm(b - a)] * n
+    seg, tan = np.array(seg), np.array(tan)
+    s, R, t, up = 1.0, np.eye(3), np.zeros(3), np.array([0, 1., 0])
+    for _ in range(60):
+        X = (s * (R @ C.T)).T + t
+        j = np.linalg.norm(X[:, None] - seg[None], axis=2).argmin(1)
+        sign = np.sign((np.gradient(X, axis=0) * tan[j]).sum(1)) + (np.gradient(X, axis=0) * tan[j]).sum(1) * 0
+        sign[sign == 0] = 1
+        right = np.cross(tan[j] * sign[:, None], up)
+        right /= np.linalg.norm(right, axis=1, keepdims=True)
+        T = seg[j] + right * 1.6 + up * 1.35
+        e = np.linalg.norm(X - T, axis=1)
+        w = e < np.percentile(e, 85)
+        s, R, t = umeyama(C[w], T[w])
+    print(f'mediane afwijking {np.median(e):.2f} m, schaal {s:.3f}')
+    j2 = json.load(open(sidecar))
+    j2['fix'] = {'s': s, 'R': R.tolist(), 't': t.tolist()}
+    json.dump(j2, open(sidecar, 'w'))
+
+
 if __name__ == '__main__':
-    {'fetch': fetch, 'pairs': pairs, 'lens': lens, 'align': align, 'road': road}[sys.argv[1]](*sys.argv[2:])
+    {'fetch': fetch, 'pairs': pairs, 'lens': lens, 'align': align, 'road': road, 'fit': fit}[sys.argv[1]](*sys.argv[2:])
