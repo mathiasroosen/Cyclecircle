@@ -10,6 +10,8 @@ import { say, kmTxt, dutchVoices, whenVoices, setVoice, currentVoice } from './v
 import { amb, setAmbience, applyAmbience, rememberFog, updateAmbience, setWxOrigin } from './weather.js';
 import { startOrtho, updateOrtho, stopOrtho, orthoCredit, orthoName } from './ortho.js';
 import { startMly, updateMly, stopMly } from './mapillary.js';
+import { startSplats, stopSplats, splatTick } from './splats.js';
+import { SPLATS } from './splatdata.js';
 import { zoneColor } from './workout.js';
 import { wo, tickWorkout, updateWorkoutHUD, renderWorkouts, importZwo, startWorkout, stopWorkout, allWorkouts } from './workout.js';
 import { game, resetGame, tickGame, ghostLap, ghostGap } from './game.js';
@@ -53,6 +55,7 @@ const WORLDS = [
   { id: 21, name: 'Cauberg', info: 'Eigen 3D · 6,8 km · Valkenburg', file: 'cauberg.json' },
   { id: 22, name: 'Cauberg Google 3D', info: 'Fotorealistisch · 6,8 km', file: 'cauberg.json', google: true },
   { id: 23, name: 'Passo dello Stelvio', info: 'Echte bergweg · 25 km klim vanuit Prato · 48 bochten · 1850 hm', file: 'stelvio.json' },
+  { id: 24, name: 'Stelvio fotoscan (test)', info: 'Gaussian splats uit echte foto\'s · 420 m rond bocht 2 en 3', file: 'stelvio.json', splats: 'stelvio' },
   { id: 7, name: 'Vrij rijden Sint-Truiden', info: 'Eigen 3D · kies zelf je afslagen', file: 'st_vrij.json', free: true },
   { id: 8, name: 'Vrij rijden Google 3D', info: 'Fotorealistisch · kies zelf je afslagen', file: 'st_vrij.json', free: true, google: true },
   ...ROUTES.map((r, i) => ({ id: i, name: r.name, info: ['Glooiend · 8 km', 'Vlak · 6 km', 'Bergen · 10 km'][i] })),
@@ -76,7 +79,7 @@ function places() {
   return [...BASE_PLACES.slice(0, 5),
     { n: 'Bekende klimmen', wide: true, bg: 'linear-gradient(135deg,#3b4652,#6d7f8f 55%,#e9eef2)', d: c ? c.n + ' vanuit ' + c.from + ' · ' + fmt(c.L / 1000, 1) + ' km · ' + c.up + ' hm · gemiddeld ' + fmt(c.up / c.L * 100, 1) + '%' : 'Alpen, Pyreneeën, Giro en de Vlaamse en Waalse muren, als klim met afdaling', o: CLIMBS.map((c, i) => [CLIMB_ID + i, c.k]) },
     { n: 'Klassiekers op echte wegen', wide: true, bg: 'linear-gradient(135deg,#5a3a24,#a8673f 55%,#f1d9a8)', d: 'Echte straten en gebouwen met gevelfoto\'s: Muur van Geraardsbergen, Mur de Huy, La Redoute en Cauberg', o: [[15, 'Muur'], [16, 'Muur G3D'], [17, 'Huy'], [18, 'Huy G3D'], [19, 'Redoute'], [20, 'Redoute G3D'], [21, 'Cauberg'], [22, 'Cauberg G3D']] },
-    { n: 'Echte bergen', wide: true, bg: 'linear-gradient(135deg,#27313b,#5b6f7c 50%,#f4f7f9)', d: 'Uit open LiDAR-data en luchtfoto\'s: elke bocht, elke boom en elk procent zoals in het echt. Passo dello Stelvio vanuit Prato, 48 haarspeldbochten tot 2757 m', o: [[23, 'Stelvio']] },
+    { n: 'Echte bergen', wide: true, bg: 'linear-gradient(135deg,#27313b,#5b6f7c 50%,#f4f7f9)', d: 'Uit open LiDAR-data en luchtfoto\'s: elke bocht, elke boom en elk procent zoals in het echt. Passo dello Stelvio vanuit Prato, 48 haarspeldbochten tot 2757 m', o: [[23, 'Stelvio'], [24, 'Fotoscan (test)']] },
     { n: 'Mijn routes', wide: true, bg: 'linear-gradient(135deg,#40205a,#8a3f8f 55%,#ff9f5a)', d: md, o: my.map(r => [r.id, r.name]), act: [['new', '+ Nieuwe route'], ...(mine ? [['edit', 'Bewerken']] : [])] },
     ...BASE_PLACES.slice(5)];
 }
@@ -136,7 +139,7 @@ async function setWorld(id) {
   stopRace();
   cfg.route = id; store.set('route', id); renderWorlds();
   if (googleMod) googleMod.stopGoogle(scene);
-  stopOrtho(); stopMly();
+  stopOrtho(); stopMly(); stopSplats();
   sun.castShadow = renderer.shadowMap.enabled;
   try {
     const wd = WORLDS.find(w => w.id === id);
@@ -178,6 +181,13 @@ async function setWorld(id) {
         route = cityRoute(d); buildCity(route); buildStadium(W.world, route, false); photo(route, d);
       }
       $('credit').textContent = wd.google ? 'Google' : d.credit + (cfg.photo && d.ortho !== 'none' ? ' · ' + orthoName(d.ortho) : '') + ((cfg.facades || cfg.mobj) && cfg.mly ? ' · Mapillary (CC BY-SA)' : '');
+      if (wd.splats && SPLATS[wd.splats]) {
+        const sp = SPLATS[wd.splats];
+        route.start = route.s[sp.startIdx] + (sp.startOff || 0); // meteen in het mooiste stuk van de scan
+        camMode = 'eerste'; // een scan klopt het best vanop ooghoogte, waar de foto's genomen zijn (niet bewaard)
+        startSplats(scene, renderer, sp.list, { onFail: m => toast(m, 7000), onTop: [rider, ghost, ...bots.map(b => b.mesh)], onLoad: st => toast('Fotoscan geladen: ' + fmt(st.splats / 1e6, 2) + ' miljoen splats', 4000) });
+        $('credit').textContent += ' · Fotoscan: ' + sp.credit;
+      }
     } else if (id >= CLIMB_ID) {
       const def = routeDef(id); if (!def) throw new Error('route bestaat niet meer');
       showLoad('Klim opbouwen…'); await tick();
@@ -608,6 +618,7 @@ function frame(now) {
   updateAmbience(t, cam, rider.position, yaw);
   if (route.google) googleMod.updateGoogle(cam, renderer);
   renderer.render(scene, cam);
+  splatTick(now, f => { toast('Fotoscan-test: ' + Math.round(f) + ' beelden per seconde', 6000); log('Fotoscan: ' + f.toFixed(1) + ' fps'); });
 
   if (now - uiT > 250) {
     tickGame(route, lapD, elapsed, riding); showGap(lapD);
