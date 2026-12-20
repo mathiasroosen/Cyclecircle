@@ -30,7 +30,7 @@ export async function startSplats(scene, renderer, list, { onFail, onLoad, onTop
   });
   for (const s of list) {
     const m = new mod.SplatMesh({
-      url: s.url, lod: true,
+      url: s.url, lod: !!s.lod, // kleine scans in volle detail; LoD alleen voor grote scans (lod: true in splatdata)
       onLoad: mesh => {
         if (!me.alive) return;
         me.loaded++; me.splats += s.n || 0;
